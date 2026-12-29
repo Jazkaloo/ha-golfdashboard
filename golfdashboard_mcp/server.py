@@ -25,7 +25,7 @@ DATA = os.environ.get("DATA_DIR", "/data")
 POORT = 8099
 TZ = ZoneInfo("Europe/Amsterdam")
 GEBRUIKER = "io.home-assistant/user_id"
-WACHT = 22  # Home Assistant breekt een gereedschap na 30 seconden af
+WACHT = 25  # Home Assistant breekt een gereedschap na 30 seconden af
 IEDEREEN = "gezin"
 OPVRAAGBAAR = ("wedstrijden", "handicap", "baanagenda", "nieuws")
 
@@ -100,13 +100,16 @@ class Golf:
             try:
                 async with asyncio.timeout(150):
                     async with Bezoek(self.website, email, ww, sessie) as b:
-                        gegevens = await getattr(b, wat)()
+                        onderdeel, *vraag = wat.split("|")
+                        gegevens = await getattr(b, onderdeel)(*vraag)
             except LoginGeweigerd:
                 self.geweigerd.add(lid)
                 raise
             schrijf(f"sessie_{lid}.account.json", email)
             self.cache.setdefault(lid, {})[wat] = {
                 "account": email, "opgehaald": nu().isoformat(timespec="minutes"), "gegevens": gegevens}
+            for oud in [k for k in self.cache[lid] if "|" in k and not self.bewaard(lid, k, 24)]:
+                del self.cache[lid][oud]
             schrijf("cache.json", self.cache)
             _LOG.info("%s voor %s opgehaald in %.0f s", wat, self.namen[lid], asyncio.get_running_loop().time() - begin)
 
@@ -212,6 +215,16 @@ def gereedschap(golf: Golf) -> list[Tool]:
                 "persoon": {"type": "string", "description": f"Naam van een gezinslid ({namen}). Weglaten voor degene "
                                                              "die praat."}}, "required": ["onderwerp"]},
             annotations=LEZEN),
+        Tool(
+            name="golf_wedstrijd_details",
+            description="Details van een clubwedstrijd uit het overzicht (de eerstvolgende zeven): wie hem organiseert, "
+                        "inschrijfgeld, inschrijfperiode, spelvorm en tees. Duurt tot een minuut. Telefoonnummers en "
+                        "persoonlijke mailadressen zijn weggelaten; die staan in Parrow. Dit schrijft niemand in.",
+            input_schema={"type": "object", "properties": {
+                "naam": {"type": "string", "description": "Naam van de wedstrijd of een deel ervan"},
+                "datum": {"type": "string", "description": "Datum als JJJJ-MM-DD, als die bekend is"}},
+                "required": ["naam"]},
+            annotations=LEZEN),
     ]
 
 
@@ -240,9 +253,19 @@ def maak_server(golf: Golf) -> Server:
             if len(leden) != 1:
                 return antwoord("Vraag dit per persoon op.")
             return antwoord(await golf.geef(leden[0], argumenten["onderwerp"], 1))
+        if params.name == "golf_wedstrijd_details":
+            naam = " ".join(str(argumenten.get("naam") or "").replace("|", " ").split())[:80]
+            datum = str(argumenten.get("datum") or "")
+            try:
+                datum = dt.date.fromisoformat(datum).isoformat() if datum else ""
+            except ValueError:
+                return antwoord("Geef de datum als JJJJ-MM-DD.", True)
+            if not naam:
+                return antwoord("Geef de naam van de wedstrijd.", True)
+            return antwoord(await golf.geef(vrager, f"wedstrijd|{naam.lower()}|{datum}", 1))
         return antwoord("Onbekend gereedschap of onderwerp.", True)
 
-    return Server("Golfdashboard", version="0.3.0", on_list_tools=lijst, on_call_tool=roep)
+    return Server("Golfdashboard", version="0.4.0", on_list_tools=lijst, on_call_tool=roep)
 
 
 class Sleutel:

@@ -1,9 +1,12 @@
 """Leest pagina's van Golfdashboard en Parrow in een browser, alleen lezen."""
 
+import datetime as dt
+import difflib
 import logging
 import os
 import re
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from playwright.async_api import TimeoutError as PwTimeout
 from playwright.async_api import async_playwright
@@ -25,6 +28,63 @@ GEEN_VENSTERS = """() => {
 RESERVERINGEN = """() => [...document.querySelectorAll('main [title]')]
   .filter(e => /^\\d{4}-\\d{2}-\\d{2}$/.test(e.title))
   .map(e => ({datum: e.title, tekst: (e.nextElementSibling || e.parentElement).innerText}))"""
+
+
+MAANDEN = ("jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec")
+KAART = re.compile(r"\b(?:ma|di|wo|do|vr|za|zo)\s+(\d{1,2})\s+(" + "|".join(MAANDEN) + r"|maa)\s+(\d{1,2}:\d{2})\s+([^\n]+)", re.I)
+MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+TELEFOON = re.compile(r"\+?\(?\d(?:[ ()-]*\d){8,}")
+PRIVEMAIL = re.compile(r"@(?:gmail|googlemail|outlook|hotmail|live|msn|icloud|me|mac|yahoo|ziggo|kpnmail|planet|home|"
+                       r"hetnet|xs4all|upcmail|casema|chello|online|telfort|tele2|proton|protonmail|gmx)\.", re.I)
+
+
+def zonder_contact(tekst: str) -> str:
+    """Haalt telefoonnummers en persoonlijke mailadressen weg; het adres van de commissie blijft."""
+    voor, scheiding, na = tekst.partition("Contactinformatie")
+    voor = MAIL.sub(lambda m: "" if PRIVEMAIL.search(m.group()) else m.group(), voor)
+    return netjes(TELEFOON.sub("", voor + scheiding + MAIL.sub("", na)))
+
+
+def vandaag_nl() -> dt.date:
+    return dt.datetime.now(ZoneInfo("Europe/Amsterdam")).date()
+
+
+def plat(tekst: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", tekst.lower())
+
+
+def kaarten(kalender: str) -> list[dict]:
+    """De wedstrijden uit het overzicht, met een volledige datum."""
+    vandaag, uit = vandaag_nl(), []
+    for dag, maand, tijd, titel in KAART.findall(kalender):
+        nr = 3 if maand.lower() == "maa" else MAANDEN.index(maand.lower()) + 1
+        opties = []
+        for jaar in (vandaag.year - 1, vandaag.year, vandaag.year + 1):
+            try:
+                opties.append(dt.date(jaar, nr, int(dag)))
+            except ValueError:
+                pass
+        if opties:
+            datum = min(opties, key=lambda d: abs((d - vandaag).days))
+            uit.append({"titel": titel.strip(), "datum": datum.isoformat(), "tijd": tijd})
+    return uit
+
+
+def kies(lijst: list[dict], naam: str, datum: str) -> list[int]:
+    """Plaatsen in de lijst die bij de vraag passen; komende wedstrijden eerst."""
+    woorden = [plat(w) for w in naam.split() if plat(w)]
+    raak = [i for i, k in enumerate(lijst)
+            if woorden and (all(w in plat(k["titel"]) for w in woorden) or plat(naam) in plat(k["titel"]))]
+    if not raak and woorden:
+        namen = [re.sub(r"\d+|holes", "", plat(k["titel"])) for k in lijst]
+        dicht = difflib.get_close_matches(re.sub(r"\d+|holes", "", plat(naam)), namen, n=5, cutoff=0.6)
+        raak = [i for i, n in enumerate(namen) if n in dicht]
+    if not woorden:
+        raak = list(range(len(lijst)))
+    if datum:
+        raak = [i for i in raak if lijst[i]["datum"] == datum]
+    vandaag = vandaag_nl().isoformat()
+    return sorted(raak, key=lambda i: (lijst[i]["datum"] < vandaag, lijst[i]["datum"], lijst[i]["tijd"]))
 
 
 class LoginGeweigerd(Exception):
@@ -81,7 +141,8 @@ class Bezoek:
         verzoek = route.request
         host = urlparse(verzoek.url).hostname or ""
         # Parrow (Blazor) toont zijn pagina's pas na dit openingsverzoek. Daarna loopt alles over een
-        # websocket die hier niet te filteren is; daarom klikt en typt de app op Parrow nooit iets.
+        # websocket die hier niet te filteren is; daarom klikt de app op Parrow alleen op de titel van
+        # een wedstrijd, nooit op een knop, en typt hij niets.
         opening = (verzoek.method == "POST" and host.endswith(".parrow-golf.com")
                    and urlparse(verzoek.url).path == "/_blazor/negotiate")
         if verzoek.method not in ("GET", "HEAD", "OPTIONS") and not opening:
@@ -200,13 +261,44 @@ class Bezoek:
                 return tekst
         raise LeesFout("wedstrijdpagina bleef veranderen")
 
-    async def wedstrijden(self) -> dict:
+    async def _parrow(self) -> str:
+        """Opent het wedstrijddashboard en geeft de tekst."""
         await self._open("/dashboard")
         await self._page.goto(self.website + "/redirect?to=tournament", wait_until="domcontentloaded")
         await self._page.wait_for_url(
             lambda u: (urlparse(u).hostname or "").endswith("parrow-golf.com"), timeout=40000)
         await self._page.wait_for_selector("text=Mijn inschrijvingen", state="attached")
+        return await self._stabiele_tekst()
+
+    async def wedstrijd(self, naam: str, datum: str) -> dict:
+        """Details van een wedstrijd uit het overzicht. Klikt alleen op de titel, nooit op een knop."""
+        kalender = (await self._parrow()).rpartition("Wedstrijdkalender")[2]
+        lijst = kaarten(kalender)
+        raak = kies(lijst, naam, datum)
+        if not raak:
+            return {"gevonden": False, "wedstrijden_in_overzicht": lijst}
+        gekozen = lijst[raak[0]]
+        # Dezelfde titel kan ook hoger op de pagina staan (eigen inschrijving); de kalender staat onderaan
+        titels = self._page.locator("article").get_by_text(gekozen["titel"], exact=True)
+        zelfde = [i for i, k in enumerate(lijst) if k["titel"] == gekozen["titel"]]
+        plaats = await titels.count() - len(zelfde) + zelfde.index(raak[0])
+        if plaats < 0:
+            raise LeesFout("wedstrijd niet terug te vinden op de pagina")
+        titel = titels.nth(plaats)
+        if await titel.evaluate("e => !!e.closest('a,button,input,[role=button]')"):
+            raise LeesFout("titel zit in een knop; niet aangeklikt")
+        # Het welkomstvenster blijft staan: het klikje gaat rechtstreeks naar de titel
+        await titel.dispatch_event("click")
+        await self._page.wait_for_url(re.compile(r"/calendar/match/[0-9a-f-]{36}/information$"), timeout=15000)
+        await self._page.wait_for_selector("text=Wedstrijdinformatie", state="attached", timeout=15000)
         tekst = await self._stabiele_tekst()
+        if plat(gekozen["titel"]) not in plat(tekst):
+            raise LeesFout("andere wedstrijd geopend dan gevraagd")
+        return {"gevonden": True, "wedstrijd": gekozen, "details": zonder_contact(tekst),
+                "ook_mogelijk": [lijst[i] for i in raak[1:]]}
+
+    async def wedstrijden(self) -> dict:
+        tekst = await self._parrow()
         delen = re.split(r"(?m)^(Mijn wedstrijden|Mijn inschrijvingen|Wedstrijdkalender)$", tekst)
         uit: dict[str, str] = {}
         for naam, inhoud in zip(delen[1::2], delen[2::2]):

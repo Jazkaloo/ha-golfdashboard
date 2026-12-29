@@ -1,5 +1,9 @@
 # Wijzigingen
 
+## 0.4.0
+
+- Details van een clubwedstrijd op aanvraag, zonder telefoonnummers en persoonlijke mailadressen.
+
 ## 0.3.0
 
 - Clubnieuws op aanvraag, met de tekst van de nieuwste drie berichten.
