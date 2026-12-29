@@ -58,8 +58,9 @@ class Golf:
         for t in (opties.get("ophaaltijden") or "").split(","):
             if t.strip():
                 self.tijden.append(dt.time.fromisoformat(t.strip()))
-        self.leden, self.gebruikers = {}, {}
+        self.leden, self.gebruikers, self.namen = {}, {}, {}
         for naam in ("lid1", "lid2", "lid3"):
+            self.namen[naam] = (opties.get(f"{naam}_naam") or "").strip() or naam
             email, ww = (opties.get(f"{naam}_email") or "").strip(), opties.get(f"{naam}_wachtwoord") or ""
             if email and ww and self.website:
                 self.leden[naam] = (email, ww)
@@ -101,7 +102,7 @@ class Golf:
             self.cache.setdefault(lid, {})[wat] = {
                 "account": email, "opgehaald": nu().isoformat(timespec="minutes"), "gegevens": gegevens}
             schrijf("cache.json", self.cache)
-            _LOG.info("%s voor %s opgehaald in %.0f s", wat, lid, asyncio.get_running_loop().time() - begin)
+            _LOG.info("%s voor %s opgehaald in %.0f s", wat, self.namen[lid], asyncio.get_running_loop().time() - begin)
 
     def start(self, lid: str, wat: str) -> asyncio.Task:
         sleutel = (lid, wat)
@@ -111,19 +112,18 @@ class Golf:
             taak.add_done_callback(lambda t: self._klaar(sleutel, t))
         return taak
 
-    @staticmethod
-    def _klaar(sleutel, taak) -> None:
+    def _klaar(self, sleutel, taak) -> None:
         if taak.cancelled():
             return
         if isinstance(fout := taak.exception(), LoginGeweigerd):
-            _LOG.error("Login voor %s geweigerd; geen nieuwe poging tot herstart", sleutel[0])
+            _LOG.error("Login voor %s geweigerd; geen nieuwe poging tot herstart", self.namen[sleutel[0]])
         elif fout:
-            _LOG.error("%s voor %s mislukt: %s: %s", sleutel[1], sleutel[0], type(fout).__name__,
+            _LOG.error("%s voor %s mislukt: %s: %s", sleutel[1], self.namen[sleutel[0]], type(fout).__name__,
                        str(fout).splitlines()[0][:200] if str(fout) else "")
 
     async def geef(self, lid: str, wat: str, max_uren: float) -> str:
         if lid not in self.leden:
-            return "Voor deze persoon zijn nog geen inloggegevens ingevuld bij de app Golfdashboard MCP."
+            return f"Voor {self.namen[lid]} zijn nog geen inloggegevens ingevuld bij de app Golfdashboard MCP."
         item = self.bewaard(lid, wat, max_uren)
         if not item:
             taak = self.start(lid, wat)
@@ -138,12 +138,11 @@ class Golf:
             if fout and not item:
                 return "Het ophalen is mislukt en er zijn geen eerdere gegevens. Zeg dat; verzin niets."
             if fout:
-                return "Ophalen mislukt; dit zijn oudere gegevens. Meld dat erbij.\n" + self.tekst(item)
-        return self.tekst(item)
+                return "Ophalen mislukt; dit zijn oudere gegevens. Meld dat erbij.\n" + self.tekst(lid, item)
+        return self.tekst(lid, item)
 
-    @staticmethod
-    def tekst(item: dict) -> str:
-        return json.dumps({"opgehaald": item["opgehaald"], "gegevens": item["gegevens"]}, ensure_ascii=False)
+    def tekst(self, lid: str, item: dict) -> str:
+        return json.dumps({"lid": self.namen[lid], "opgehaald": item["opgehaald"], "gegevens": item["gegevens"]}, ensure_ascii=False)
 
     async def rooster(self) -> None:
         for lid in self.leden:
@@ -238,7 +237,7 @@ async def main() -> None:
     os.umask(0o077)
     golf = Golf(lees_json("options.json", {}))
     _LOG.info("Accounts ingevuld: %s; bekende gebruikers: %s",
-              ", ".join(golf.leden) or "geen", ", ".join(golf.gebruikers.values()) or "geen")
+              ", ".join(golf.namen[x] for x in golf.leden) or "geen", ", ".join(golf.namen[x] for x in golf.gebruikers.values()) or "geen")
     token = lees_json("token.json", None)
     if not token:
         schrijf("token.json", token := secrets.token_urlsafe(32))

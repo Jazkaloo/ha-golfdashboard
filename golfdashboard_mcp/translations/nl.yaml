@@ -6,7 +6,7 @@ configuration:
     name: Ophaaltijden reserveringen
     description: Tijden als UU:MM, gescheiden door komma's
   lid1_naam:
-    name: "Lid 1: naam"
+    name: "Lid 1: naam (zelf te kiezen)"
   lid1_gebruiker_id:
     name: "Lid 1: gebruiker-ID in Home Assistant"
   lid1_email:
@@ -14,7 +14,7 @@ configuration:
   lid1_wachtwoord:
     name: "Lid 1: wachtwoord golfdashboard"
   lid2_naam:
-    name: "Lid 2: naam"
+    name: "Lid 2: naam (zelf te kiezen)"
   lid2_gebruiker_id:
     name: "Lid 2: gebruiker-ID in Home Assistant"
   lid2_email:
@@ -22,7 +22,7 @@ configuration:
   lid2_wachtwoord:
     name: "Lid 2: wachtwoord golfdashboard"
   lid3_naam:
-    name: "Lid 3: naam"
+    name: "Lid 3: naam (zelf te kiezen)"
   lid3_gebruiker_id:
     name: "Lid 3: gebruiker-ID in Home Assistant"
   lid3_email:
