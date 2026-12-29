@@ -6,6 +6,9 @@
    Gebruik de melding en geen handmatig adres: alleen dan weet de app wie iets vraagt.
 3. Koppel de server aan de gewenste gespreksagent.
 
+De app klikt nergens op en blokkeert schrijfverzoeken. Uitzondering is het openingsverzoek van
+Parrow, zonder welk die site niets toont.
+
 De app draait een browser alleen tijdens het ophalen. Iedereen krijgt uitsluitend
 de gegevens van het account dat bij zijn eigen Home Assistant-gebruiker hoort.
 Wordt een login geweigerd, dan probeert de app het niet opnieuw tot een herstart.

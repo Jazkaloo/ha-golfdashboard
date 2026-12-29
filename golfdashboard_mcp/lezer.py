@@ -10,7 +10,7 @@ from playwright.async_api import async_playwright
 
 _LOG = logging.getLogger("golf.lezer")
 TRACKERS = ("google-analytics.", "googletagmanager.", "doubleclick.", "hotjar.",
-            "facebook.", "vimeo", "youtube", "whizzgolf")
+            "facebook.", "vimeo", "youtube", "whizzgolf", "clarity.ms")
 GEEN_VENSTERS = """() => {
   const kloon = document.body.cloneNode(true);
   kloon.querySelectorAll('[role=dialog],dialog,.modal,script,style,noscript,iframe').forEach(e => e.remove());
@@ -77,10 +77,14 @@ class Bezoek:
             await self._pw.stop()
 
     async def _poort(self, route) -> None:
-        """Laat alleen leesverzoeken door; de app kan dus niets wijzigen."""
+        """Laat alleen leesverzoeken door, plus het openingsverzoek van Parrow."""
         verzoek = route.request
         host = urlparse(verzoek.url).hostname or ""
-        if verzoek.method not in ("GET", "HEAD", "OPTIONS"):
+        # Parrow (Blazor) toont zijn pagina's pas na dit openingsverzoek. Daarna loopt alles over een
+        # websocket die hier niet te filteren is; daarom klikt en typt de app op Parrow nooit iets.
+        opening = (verzoek.method == "POST" and host.endswith(".parrow-golf.com")
+                   and urlparse(verzoek.url).path == "/_blazor/negotiate")
+        if verzoek.method not in ("GET", "HEAD", "OPTIONS") and not opening:
             if not any(t in host for t in TRACKERS):
                 _LOG.info("Schrijfverzoek geblokkeerd: %s %s%s", verzoek.method, host,
                           re.sub(r"\d+|[0-9a-f-]{16,}", "*", urlparse(verzoek.url).path))
@@ -159,20 +163,31 @@ class Bezoek:
         await self._open("/course-calendar")
         return {"agenda": await self._hoofdtekst()}
 
+    async def _stabiele_tekst(self) -> str:
+        """Wacht tot de nageladen lijsten er staan: drie keer achter elkaar dezelfde tekst."""
+        vorige, gelijk = "", 0
+        for _ in range(25):
+            await self._page.wait_for_timeout(1000)
+            tekst = netjes(await self._page.evaluate(GEEN_VENSTERS))
+            gelijk = gelijk + 1 if tekst == vorige else 0
+            vorige = tekst
+            if gelijk >= 3:
+                return tekst
+        raise LeesFout("wedstrijdpagina bleef veranderen")
+
     async def wedstrijden(self) -> dict:
         await self._open("/dashboard")
         await self._page.goto(self.website + "/redirect?to=tournament", wait_until="domcontentloaded")
         await self._page.wait_for_url(
             lambda u: (urlparse(u).hostname or "").endswith("parrow-golf.com"), timeout=40000)
         await self._page.wait_for_selector("text=Mijn inschrijvingen", state="attached")
-        await self._rustig()
-        tekst = netjes(await self._page.evaluate(GEEN_VENSTERS))
+        tekst = await self._stabiele_tekst()
         delen = re.split(r"(?m)^(Mijn wedstrijden|Mijn inschrijvingen|Wedstrijdkalender)$", tekst)
         uit: dict[str, str] = {}
         for naam, inhoud in zip(delen[1::2], delen[2::2]):
             uit[naam] = (uit.get(naam, "") + "\n" + inhoud).strip()
-        if len(uit) < 3:
-            raise LeesFout("wedstrijdpagina niet herkend")
+        if len(uit) < 3:  # indeling anders dan verwacht: geef de hele pagina
+            uit = {"pagina": tekst}
         uit["toelichting"] = ("Mijn wedstrijden bevat de eigen starttijden (laatste 2), Mijn inschrijvingen de eigen "
                               "inschrijvingen (laatste 3), Wedstrijdkalender de eerstvolgende wedstrijden van de club "
                               "met de begintijd van de wedstrijd en de bezetting.")

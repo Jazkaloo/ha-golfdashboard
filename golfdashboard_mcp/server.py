@@ -72,6 +72,7 @@ class Golf:
         self.geweigerd: set[str] = set()
         self.slot = asyncio.Lock()
         self.taken: dict[tuple[str, str], asyncio.Task] = {}
+        self.mislukt: dict[tuple[str, str], dt.datetime] = {}
 
     def bewaard(self, lid: str, wat: str, max_uren: float | None):
         item = self.cache.get(lid, {}).get(wat)
@@ -119,6 +120,7 @@ class Golf:
             _LOG.error("Login voor %s geweigerd (%s); geen nieuwe poging tot herstart",
                        self.namen[sleutel[0]], fout)
         elif fout:
+            self.mislukt[sleutel] = nu()
             _LOG.error("%s voor %s mislukt: %s: %s", sleutel[1], self.namen[sleutel[0]], type(fout).__name__,
                        str(fout).splitlines()[0][:200] if str(fout) else "")
 
@@ -127,6 +129,10 @@ class Golf:
             return f"Voor {self.namen[lid]} zijn nog geen inloggegevens ingevuld bij de app Golfdashboard MCP."
         item = self.bewaard(lid, wat, max_uren)
         if not item:
+            # Net mislukt: meld dat, in plaats van telkens stil opnieuw te beginnen
+            laatst = self.mislukt.pop((lid, wat), None)
+            if laatst and nu() - laatst < dt.timedelta(minutes=2):
+                return "Het ophalen is zojuist mislukt. Zeg dat; verzin niets. Een volgende vraag probeert het opnieuw."
             taak = self.start(lid, wat)
             await asyncio.wait({taak}, timeout=WACHT)
             if not taak.done():
@@ -199,7 +205,7 @@ def maak_server(golf: Golf) -> Server:
             return antwoord(await golf.geef(lid, argumenten["onderwerp"], 1))
         return antwoord("Onbekend gereedschap of onderwerp.", True)
 
-    return Server("Golfdashboard", version="0.1.1", on_list_tools=lijst, on_call_tool=roep)
+    return Server("Golfdashboard", version="0.1.2", on_list_tools=lijst, on_call_tool=roep)
 
 
 class Sleutel:
