@@ -1,5 +1,9 @@
 # Wijzigingen
 
+## 0.3.0
+
+- Clubnieuws op aanvraag, met de tekst van de nieuwste drie berichten.
+
 ## 0.2.0
 
 - Leden kunnen naar elkaars golfgegevens vragen, per lid in te schakelen met "Delen met het gezin".

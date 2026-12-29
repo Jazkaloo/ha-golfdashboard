@@ -6,7 +6,7 @@
    Gebruik de melding en geen handmatig adres: alleen dan weet de app wie iets vraagt.
 3. Koppel de server aan de gewenste gespreksagent.
 
-De app klikt nergens op en blokkeert schrijfverzoeken. Uitzondering is het openingsverzoek van
+De app blokkeert schrijfverzoeken en klikt alleen nieuwsberichten van de club open. Uitzondering is het openingsverzoek van
 Parrow, zonder welk die site niets toont.
 
 De app draait een browser alleen tijdens het ophalen. Iedereen krijgt de

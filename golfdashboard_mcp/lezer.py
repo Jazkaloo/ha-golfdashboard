@@ -163,6 +163,31 @@ class Bezoek:
         await self._open("/course-calendar")
         return {"agenda": await self._hoofdtekst()}
 
+    async def nieuws(self) -> dict:
+        """Koppen van het clubnieuws, met de tekst van de nieuwste drie berichten."""
+        await self._open("/news")
+        kop = await self._page.locator("main h1").first.inner_text()
+        if "nieuws" not in kop.lower():
+            raise LeesFout("nieuwspagina niet herkend")
+        items = self._page.locator("main .items-overview.articles .item")
+        berichten = []
+        for nr in range(min(await items.count(), 10)):
+            info = items.nth(nr).locator(".info")
+            titel = netjes(await info.locator(".title").inner_text())
+            bericht = {"titel": titel, "datum": netjes(await info.locator(".date").inner_text())}
+            if nr < 3:
+                try:
+                    # Openen is alleen bladeren; schrijfverzoeken houdt de poort hier tegen
+                    await items.nth(nr).click(timeout=5000)
+                    vak = self._page.locator("main .mobile-scroll-box.article").filter(has_text=titel)
+                    await vak.first.wait_for(timeout=8000)
+                    await self._page.wait_for_timeout(400)
+                    bericht["tekst"] = netjes(await vak.first.inner_text(), 2500)
+                except PwTimeout:
+                    bericht["tekst"] = "kon niet worden geopend"
+            berichten.append(bericht)
+        return {"berichten": berichten}
+
     async def _stabiele_tekst(self) -> str:
         """Wacht tot de nageladen lijsten er staan: drie keer achter elkaar dezelfde tekst."""
         vorige, gelijk = "", 0

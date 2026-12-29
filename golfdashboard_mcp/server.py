@@ -27,7 +27,7 @@ TZ = ZoneInfo("Europe/Amsterdam")
 GEBRUIKER = "io.home-assistant/user_id"
 WACHT = 22  # Home Assistant breekt een gereedschap na 30 seconden af
 IEDEREEN = "gezin"
-OPVRAAGBAAR = ("wedstrijden", "handicap", "baanagenda")
+OPVRAAGBAAR = ("wedstrijden", "handicap", "baanagenda", "nieuws")
 
 
 def nu() -> dt.datetime:
@@ -205,7 +205,8 @@ def gereedschap(golf: Golf) -> list[Tool]:
             name="golf_opvragen",
             description="Haalt op verzoek andere golfgegevens op; duurt tot een minuut. Zonder persoon: van degene die "
                         "nu praat. wedstrijden: clubwedstrijden, inschrijvingen en starttijden van die persoon. handicap: "
-                        "WHS-handicap en scorekaarten. baanagenda: wat er de komende tijd op de baan is.",
+                        "WHS-handicap en scorekaarten. baanagenda: wat er de komende tijd op de baan is. nieuws: "
+                        "nieuwsberichten van de golfclub, zonder persoon.",
             input_schema={"type": "object", "properties": {
                 "onderwerp": {"type": "string", "enum": list(OPVRAAGBAAR)},
                 "persoon": {"type": "string", "description": f"Naam van een gezinslid ({namen}). Weglaten voor degene "
@@ -241,7 +242,7 @@ def maak_server(golf: Golf) -> Server:
             return antwoord(await golf.geef(leden[0], argumenten["onderwerp"], 1))
         return antwoord("Onbekend gereedschap of onderwerp.", True)
 
-    return Server("Golfdashboard", version="0.2.0", on_list_tools=lijst, on_call_tool=roep)
+    return Server("Golfdashboard", version="0.3.0", on_list_tools=lijst, on_call_tool=roep)
 
 
 class Sleutel:
