@@ -1,0 +1,31 @@
+configuration:
+  website:
+    name: Website
+    description: Adres van het golfdashboard van de club, bijvoorbeeld https://club.golfdashboard.com
+  ophaaltijden:
+    name: Ophaaltijden reserveringen
+    description: Tijden als UU:MM, gescheiden door komma's
+  lid1_naam:
+    name: "Lid 1: naam"
+  lid1_gebruiker_id:
+    name: "Lid 1: gebruiker-ID in Home Assistant"
+  lid1_email:
+    name: "Lid 1: e-mailadres golfdashboard"
+  lid1_wachtwoord:
+    name: "Lid 1: wachtwoord golfdashboard"
+  lid2_naam:
+    name: "Lid 2: naam"
+  lid2_gebruiker_id:
+    name: "Lid 2: gebruiker-ID in Home Assistant"
+  lid2_email:
+    name: "Lid 2: e-mailadres golfdashboard"
+  lid2_wachtwoord:
+    name: "Lid 2: wachtwoord golfdashboard"
+  lid3_naam:
+    name: "Lid 3: naam"
+  lid3_gebruiker_id:
+    name: "Lid 3: gebruiker-ID in Home Assistant"
+  lid3_email:
+    name: "Lid 3: e-mailadres golfdashboard"
+  lid3_wachtwoord:
+    name: "Lid 3: wachtwoord golfdashboard"

@@ -1,0 +1,41 @@
+name: Golfdashboard MCP
+version: "0.1.0"
+slug: golfdashboard_mcp
+description: Leest reserveringen, wedstrijden en handicap van de eigen golfaccounts (alleen lezen)
+url: https://github.com/Jazkaloo/ha-golfdashboard
+arch:
+  - amd64
+startup: application
+boot: auto
+discovery:
+  - mcp
+options:
+  website: ""
+  ophaaltijden: "07:00,13:00,19:00"
+  lid1_naam: ""
+  lid1_gebruiker_id: ""
+  lid1_email: ""
+  lid1_wachtwoord: ""
+  lid2_naam: ""
+  lid2_gebruiker_id: ""
+  lid2_email: ""
+  lid2_wachtwoord: ""
+  lid3_naam: ""
+  lid3_gebruiker_id: ""
+  lid3_email: ""
+  lid3_wachtwoord: ""
+schema:
+  website: str
+  ophaaltijden: str
+  lid1_naam: str?
+  lid1_gebruiker_id: str?
+  lid1_email: str?
+  lid1_wachtwoord: password?
+  lid2_naam: str?
+  lid2_gebruiker_id: str?
+  lid2_email: str?
+  lid2_wachtwoord: password?
+  lid3_naam: str?
+  lid3_gebruiker_id: str?
+  lid3_email: str?
+  lid3_wachtwoord: password?
