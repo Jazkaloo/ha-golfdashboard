@@ -138,6 +138,7 @@ class Golf:
             if not taak.done():
                 return "Het ophalen is gestart en duurt nog even. Vraag het over een halve minuut opnieuw."
             fout = taak.exception()
+            self.mislukt.pop((lid, wat), None)  # wordt hieronder al gemeld
             if isinstance(fout, LoginGeweigerd):
                 return ("De golfwebsite weigert de inloggegevens. Ze moeten worden nagekeken bij de instellingen van "
                         "de app Golfdashboard MCP, daarna moet de app opnieuw starten.")
