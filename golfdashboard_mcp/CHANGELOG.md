@@ -1,0 +1,15 @@
+# Wijzigingen
+
+## 0.2.0
+
+- Leden kunnen naar elkaars golfgegevens vragen, per lid in te schakelen met "Delen met het gezin".
+- Reserveringen van alle delende leden in een vraag.
+
+## 0.1.2
+
+- Wedstrijdpagina van Parrow laadt.
+- Mislukt ophalen wordt direct gemeld.
+
+## 0.1.1
+
+- Reden van een geweigerde login in het logboek.

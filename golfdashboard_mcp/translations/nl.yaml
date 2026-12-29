@@ -13,6 +13,9 @@ configuration:
     name: "Lid 1: e-mailadres golfdashboard"
   lid1_wachtwoord:
     name: "Lid 1: wachtwoord golfdashboard"
+  lid1_delen:
+    name: "Lid 1: delen met het gezin"
+    description: De andere leden mogen naar deze golfgegevens vragen
   lid2_naam:
     name: "Lid 2: naam (zelf te kiezen)"
   lid2_gebruiker_id:
@@ -21,6 +24,9 @@ configuration:
     name: "Lid 2: e-mailadres golfdashboard"
   lid2_wachtwoord:
     name: "Lid 2: wachtwoord golfdashboard"
+  lid2_delen:
+    name: "Lid 2: delen met het gezin"
+    description: De andere leden mogen naar deze golfgegevens vragen
   lid3_naam:
     name: "Lid 3: naam (zelf te kiezen)"
   lid3_gebruiker_id:
@@ -29,3 +35,6 @@ configuration:
     name: "Lid 3: e-mailadres golfdashboard"
   lid3_wachtwoord:
     name: "Lid 3: wachtwoord golfdashboard"
+  lid3_delen:
+    name: "Lid 3: delen met het gezin"
+    description: De andere leden mogen naar deze golfgegevens vragen

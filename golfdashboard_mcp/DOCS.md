@@ -9,7 +9,8 @@
 De app klikt nergens op en blokkeert schrijfverzoeken. Uitzondering is het openingsverzoek van
 Parrow, zonder welk die site niets toont.
 
-De app draait een browser alleen tijdens het ophalen. Iedereen krijgt uitsluitend
-de gegevens van het account dat bij zijn eigen Home Assistant-gebruiker hoort.
+De app draait een browser alleen tijdens het ophalen. Iedereen krijgt de
+gegevens van het account dat bij zijn eigen Home Assistant-gebruiker hoort. Staat bij een
+lid "Delen met het gezin" aan, dan mogen de andere leden ook naar zijn gegevens vragen.
 Wordt een login geweigerd, dan probeert de app het niet opnieuw tot een herstart.
 Wachtwoorden staan in de app-instellingen en dus ook in back-ups van Home Assistant.

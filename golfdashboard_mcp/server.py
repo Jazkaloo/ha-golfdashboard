@@ -1,4 +1,4 @@
-"""MCP-server: golfgegevens per aangemelde Home Assistant-gebruiker."""
+"""MCP-server: golfgegevens voor aangemelde Home Assistant-gebruikers van een gezin."""
 
 import asyncio
 import datetime as dt
@@ -26,6 +26,7 @@ POORT = 8099
 TZ = ZoneInfo("Europe/Amsterdam")
 GEBRUIKER = "io.home-assistant/user_id"
 WACHT = 22  # Home Assistant breekt een gereedschap na 30 seconden af
+IEDEREEN = "gezin"
 OPVRAAGBAAR = ("wedstrijden", "handicap", "baanagenda")
 
 
@@ -68,6 +69,10 @@ class Golf:
                 if uid in self.gebruikers:
                     raise SystemExit("Hetzelfde gebruiker-ID staat bij twee personen")
                 self.gebruikers[uid] = naam
+        namen = [n.casefold() for n in self.namen.values()]
+        if len(set(namen)) < len(namen) or IEDEREEN in namen:
+            raise SystemExit("Elk lid moet een eigen naam hebben, anders dan 'gezin'")
+        self.delers = {n for n in self.namen if opties.get(f"{n}_delen") is True}
         self.cache = lees_json("cache.json", {})
         self.geweigerd: set[str] = set()
         self.slot = asyncio.Lock()
@@ -152,6 +157,20 @@ class Golf:
     def tekst(self, lid: str, item: dict) -> str:
         return json.dumps({"lid": self.namen[lid], "opgehaald": item["opgehaald"], "gegevens": item["gegevens"]}, ensure_ascii=False)
 
+    def zoek(self, vrager: str, persoon) -> list[str] | str:
+        """De leden wier gegevens de vrager mag zien, of een uitleg waarom niet."""
+        naam = str(persoon or "").strip().casefold()
+        if not naam:
+            return [vrager]
+        if naam == IEDEREEN:
+            return [n for n in self.leden if n == vrager or n in self.delers]
+        for lid, bekend in self.namen.items():
+            if bekend.casefold() == naam:
+                if lid == vrager or lid in self.delers:
+                    return [lid]
+                return f"{bekend} deelt de golfgegevens niet met het gezin. Alleen {bekend} zelf kan ernaar vragen."
+        return "Die persoon is niet bekend. Bekende namen: " + ", ".join(self.namen.values()) + "."
+
     async def rooster(self) -> None:
         for lid in self.leden:
             if not self.bewaard(lid, "reserveringen", 12):
@@ -167,46 +186,62 @@ class Golf:
 
 
 LEZEN = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)
-GEREEDSCHAP = [
-    Tool(
-        name="golf_reserveringen",
-        description="Eigen aankomende starttijden en reserveringen op de golfbaan van degene die nu praat. "
-                    "Antwoordt direct uit gegevens die drie keer per dag worden opgehaald; noem het tijdstip van "
-                    "ophalen als dat ertoe doet. Zet vers op true als hij net iets heeft geboekt of gewijzigd.",
-        input_schema={"type": "object", "properties": {
-            "vers": {"type": "boolean", "description": "Nu opnieuw ophalen"}}},
-        annotations=LEZEN),
-    Tool(
-        name="golf_opvragen",
-        description="Haalt op verzoek andere eigen golfgegevens op van degene die nu praat; duurt tot een minuut. "
-                    "wedstrijden: clubwedstrijden, eigen inschrijvingen en eigen starttijden. handicap: WHS-handicap "
-                    "en scorekaarten. baanagenda: wat er de komende tijd op de baan is.",
-        input_schema={"type": "object", "properties": {
-            "onderwerp": {"type": "string", "enum": list(OPVRAAGBAAR)}}, "required": ["onderwerp"]},
-        annotations=LEZEN),
-]
+
+
+def gereedschap(golf: Golf) -> list[Tool]:
+    namen = ", ".join(golf.namen.values())
+    return [
+        Tool(
+            name="golf_reserveringen",
+            description="Aankomende starttijden en reserveringen op de golfbaan. Zonder persoon: van degene die nu "
+                        "praat. Antwoordt direct uit gegevens die drie keer per dag worden opgehaald; noem het tijdstip "
+                        "van ophalen als dat ertoe doet. Zet vers op true als er net iets is geboekt of gewijzigd.",
+            input_schema={"type": "object", "properties": {
+                "persoon": {"type": "string", "description": f"Naam van een gezinslid ({namen}), of {IEDEREEN} voor "
+                                                             "iedereen. Weglaten voor degene die praat."},
+                "vers": {"type": "boolean", "description": "Nu opnieuw ophalen"}}},
+            annotations=LEZEN),
+        Tool(
+            name="golf_opvragen",
+            description="Haalt op verzoek andere golfgegevens op; duurt tot een minuut. Zonder persoon: van degene die "
+                        "nu praat. wedstrijden: clubwedstrijden, inschrijvingen en starttijden van die persoon. handicap: "
+                        "WHS-handicap en scorekaarten. baanagenda: wat er de komende tijd op de baan is.",
+            input_schema={"type": "object", "properties": {
+                "onderwerp": {"type": "string", "enum": list(OPVRAAGBAAR)},
+                "persoon": {"type": "string", "description": f"Naam van een gezinslid ({namen}). Weglaten voor degene "
+                                                             "die praat."}}, "required": ["onderwerp"]},
+            annotations=LEZEN),
+    ]
 
 
 def maak_server(golf: Golf) -> Server:
     async def lijst(ctx, params) -> ListToolsResult:
-        return ListToolsResult(tools=GEREEDSCHAP)
+        return ListToolsResult(tools=gereedschap(golf))
 
     async def roep(ctx, params) -> CallToolResult:
         def antwoord(tekst: str, fout: bool = False) -> CallToolResult:
             return CallToolResult(content=[TextContent(type="text", text=tekst)], is_error=fout)
 
-        lid = golf.gebruikers.get((ctx.meta or {}).get(GEBRUIKER))
-        if not lid:
+        vrager = golf.gebruikers.get((ctx.meta or {}).get(GEBRUIKER))
+        if not vrager:
             return antwoord("Onbekend wie er praat, dus geen golfgegevens. Dit werkt alleen in de eigen app.", True)
         argumenten = params.arguments or {}
+        leden = golf.zoek(vrager, argumenten.get("persoon"))
+        if isinstance(leden, str):
+            return antwoord(leden)
         if params.name == "golf_reserveringen":
             # vers: hooguit twee minuten oud, zodat herhalen de website niet belast
-            return antwoord(await golf.geef(lid, "reserveringen", 1 / 30 if argumenten.get("vers") is True else 14))
+            uren = 1 / 30 if argumenten.get("vers") is True else 14
+            delen = await asyncio.gather(*(golf.geef(lid, "reserveringen", uren) for lid in leden))
+            tekst = "\n".join(f"{golf.namen[lid]}: {deel}" for lid, deel in zip(leden, delen))
+            return antwoord(tekst or "Er zijn nog geen accounts ingevuld.")
         if params.name == "golf_opvragen" and argumenten.get("onderwerp") in OPVRAAGBAAR:
-            return antwoord(await golf.geef(lid, argumenten["onderwerp"], 1))
+            if len(leden) != 1:
+                return antwoord("Vraag dit per persoon op.")
+            return antwoord(await golf.geef(leden[0], argumenten["onderwerp"], 1))
         return antwoord("Onbekend gereedschap of onderwerp.", True)
 
-    return Server("Golfdashboard", version="0.1.2", on_list_tools=lijst, on_call_tool=roep)
+    return Server("Golfdashboard", version="0.2.0", on_list_tools=lijst, on_call_tool=roep)
 
 
 class Sleutel:
