@@ -115,7 +115,12 @@ class Bezoek:
             await self._page.press("input#password", "Enter")
         antwoord = await wacht.value
         if antwoord.status in (400, 401, 403, 422):
-            raise LoginGeweigerd(f"status {antwoord.status}")
+            try:
+                uitleg = str((await antwoord.json()).get("message", ""))
+            except Exception:  # antwoord zonder leesbare uitleg
+                uitleg = ""
+            uitleg = re.sub(r"\S+@\S+", "***", uitleg).replace(self.wachtwoord, "***")[:120]
+            raise LoginGeweigerd(f"status {antwoord.status} {uitleg}".strip())
         if not antwoord.ok:
             raise LeesFout(f"inloggen gaf status {antwoord.status}")
         await self._page.wait_for_selector("main h1")

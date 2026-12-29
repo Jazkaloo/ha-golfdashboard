@@ -84,7 +84,7 @@ class Golf:
     async def _haal(self, lid: str, wat: str) -> None:
         async with self.slot:  # nooit twee browsers tegelijk
             if lid in self.geweigerd:
-                raise LoginGeweigerd
+                raise LoginGeweigerd("eerder geweigerd")
             email, ww = self.leden[lid]
             sessie = os.path.join(DATA, f"sessie_{lid}.json")
             merk = lees_json(f"sessie_{lid}.account.json", None)
@@ -116,7 +116,8 @@ class Golf:
         if taak.cancelled():
             return
         if isinstance(fout := taak.exception(), LoginGeweigerd):
-            _LOG.error("Login voor %s geweigerd; geen nieuwe poging tot herstart", self.namen[sleutel[0]])
+            _LOG.error("Login voor %s geweigerd (%s); geen nieuwe poging tot herstart",
+                       self.namen[sleutel[0]], fout)
         elif fout:
             _LOG.error("%s voor %s mislukt: %s: %s", sleutel[1], self.namen[sleutel[0]], type(fout).__name__,
                        str(fout).splitlines()[0][:200] if str(fout) else "")
@@ -198,7 +199,7 @@ def maak_server(golf: Golf) -> Server:
             return antwoord(await golf.geef(lid, argumenten["onderwerp"], 1))
         return antwoord("Onbekend gereedschap of onderwerp.", True)
 
-    return Server("Golfdashboard", version="0.1.0", on_list_tools=lijst, on_call_tool=roep)
+    return Server("Golfdashboard", version="0.1.1", on_list_tools=lijst, on_call_tool=roep)
 
 
 class Sleutel:
