@@ -75,6 +75,7 @@ KAARTEN = r"""() => {
     s[j].b.setAttribute('data-golf-nr', uit.length);
     uit.push({weekdag: s[i].t.toLowerCase(), dag: +s[i + 1].t, maand: s[i + 2].t.toLowerCase(), tijd: s[i + 3].t,
       titel: s[j].t.replace(/^Qualifying\s*/, ''), ingeschreven: /\bIngeschreven\b/.test(rest.slice(0, 4).join(' ')),
+      geannuleerd: rest.slice(0, 4).includes('Geannuleerd'),
       bezetting: (rest.slice(0, 6).find(r => /^\d+\/\d+$/.test(r)) || '')});
     i = k - 1;
   }
@@ -136,6 +137,8 @@ def met_datum(kaart: dict, jaar: int | None) -> dict | None:
         return None
     datum = min(raak, key=lambda d: abs((d - vandaag).days))
     uit = {"titel": kaart["titel"], "datum": datum.isoformat(), "tijd": kaart["tijd"], "ingeschreven": kaart["ingeschreven"]}
+    if kaart["geannuleerd"]:
+        uit["geannuleerd"] = True
     if kaart["bezetting"]:
         uit["bezetting"] = kaart["bezetting"]
     return uit
@@ -414,51 +417,67 @@ class Bezoek:
         deel = urlparse(self._page.url)
         await self._page.goto(f"{deel.scheme}://{deel.netloc}/calendar", wait_until="domcontentloaded")
         await self._page.wait_for_function(f"() => ({LABELS})().Selectie", timeout=20000)
+        await self._vrij()
 
-    async def _kalender(self) -> list[dict]:
-        """De actuele wedstrijden uit de wedstrijdkalender."""
+    async def _schone_kalender(self) -> None:
         await self._naar_kalender()
         if await self._page.evaluate(LABELS) != ONGEFILTERD:
             await self._filter_terug()
+
+    async def _kalender(self) -> list[dict]:
+        """De actuele wedstrijden uit de wedstrijdkalender."""
+        await self._schone_kalender()
         return await self._lees_kaarten(None)
 
+    async def _vrij(self) -> None:
+        """Wacht tot het filter weer te bedienen is; tijdens het laden zet de site alles even uit."""
+        knop = self._page.locator("article").get_by_role("button", name="Wedstrijdcommissie", exact=True)
+        gelijk = 0
+        for _ in range(100):
+            await self._page.wait_for_timeout(150)
+            gelijk = gelijk + 1 if await knop.count() == 1 and await knop.is_enabled() else 0
+            if gelijk >= 3:
+                return
+        raise LeesFout("filter van de wedstrijdkalender niet te bedienen")
+
     async def _knop(self, naam: str, rol: str = "link") -> None:
-        """Bedient alleen het filtervenster van de kalender; andere knoppen gebruikt de app niet."""
-        if (naam, rol) not in (("Filters", "link"), ("Alle", "link"), ("Jaar", "button"),
-                               ("Selecteer filter", "link"), ("Reset filters", "link")):
+        """Bedient alleen het filter naast de kalender; andere knoppen gebruikt de app niet."""
+        if (naam, rol) not in (("Alle", "link"), ("Jaar", "button"), ("Reset filters", "link")):
             raise LeesFout("knop niet toegestaan")
+        await self._vrij()
         knop = self._page.locator("article").get_by_role(rol, name=naam, exact=True)
-        await knop.first.wait_for(state="attached", timeout=10000)
-        if await knop.count() != 1:
-            raise LeesFout(f"filterknop {naam} niet eenduidig")
+        for _ in range(40):
+            if await knop.count():
+                break
+            await self._page.wait_for_timeout(250)
+        if (aantal := await knop.count()) != 1:
+            raise LeesFout(f"filterknop {naam}: {aantal} gevonden")
         await knop.dispatch_event("click")
 
-    async def _filter_open(self) -> None:
-        await self._knop("Filters")
-        await self._page.get_by_placeholder("Zoeken ...").wait_for(state="visible", timeout=10000)
+    async def _labels(self, klaar, melding: str) -> None:
+        """Wacht tot de labels boven de kalender kloppen en de lijst geladen is."""
+        for _ in range(60):
+            if klaar(await self._page.evaluate(LABELS)):
+                return await self._vrij()
+            await self._page.wait_for_timeout(200)
+        raise LeesFout(melding)
 
     async def _filter_terug(self) -> None:
-        await self._filter_open()
         await self._knop("Reset filters")
-        await self._page.wait_for_timeout(500)
-        await self._knop("Selecteer filter")
-        for _ in range(40):
-            if await self._page.evaluate(LABELS) == ONGEFILTERD:
-                return
-            await self._page.wait_for_timeout(250)
-        raise LeesFout("filter niet teruggezet")
+        await self._labels(lambda x: x == ONGEFILTERD, "filter niet teruggezet")
 
     async def _alle(self, zoek: str, jaar: int) -> list[dict]:
         """Alle wedstrijden van een jaar waarvan de naam het zoekwoord bevat."""
-        await self._filter_open()
+        await self._vrij()
         self._gefilterd = True
-        vak = self._page.get_by_placeholder("Zoeken ...")
-        await vak.fill("")
-        if zoek:
+        vak = self._page.locator("article").get_by_placeholder("Zoeken ...")
+        if (await vak.input_value()).lower() != zoek:
+            await vak.fill("")
             await vak.press_sequentially(zoek, delay=40)
-            await self._page.wait_for_function(
-                f"(z) => (({LABELS})().Zoeken || '').toLowerCase() === z", arg=zoek, timeout=10000)
-        await self._knop("Alle")
+            await self._labels(lambda x: x.get("Zoeken", "").lower() == zoek, "zoekwoord niet overgenomen")
+        if (await self._page.evaluate(LABELS)).get("Selectie") != "Alle":
+            await self._knop("Alle")
+            await self._labels(lambda x: x.get("Selectie") == "Alle", "selectie Alle niet overgenomen")
         knop = self._page.locator("article").get_by_role("button", name="Jaar", exact=True)
         await knop.wait_for(state="visible", timeout=10000)
         if (await knop.inner_text()).strip() != str(jaar):
@@ -468,17 +487,15 @@ class Bezoek:
             namen = [(await jaren.nth(i).inner_text()).strip() for i in range(await jaren.count())]
             if str(jaar) not in namen:
                 raise GeenJaar(namen)
-            keuze = jaren.nth(namen.index(str(jaar))).get_by_text(str(jaar), exact=True).last
-            await keuze.dispatch_event("click")
+            await jaren.nth(namen.index(str(jaar))).get_by_text(str(jaar), exact=True).last.dispatch_event("click")
             for _ in range(40):
                 await self._page.wait_for_timeout(250)
                 if await knop.count() == 1 and (await knop.inner_text()).strip() == str(jaar):
                     break
             else:
                 raise LeesFout("jaar niet overgenomen in het filter")
-        await self._knop("Selecteer filter")
-        await self._page.wait_for_function(f"() => ({LABELS})().Selectie === 'Alle'", timeout=10000)
-        await self._page.wait_for_timeout(700)
+        # Het lopende jaar heeft geen eigen label
+        await self._labels(lambda x: x.get("Jaar", str(vandaag_nl().year)) == str(jaar), "jaar niet toegepast")
         for _ in range(12):  # staan er nog kaarten zonder het zoekwoord, dan is dat de oude lijst
             if all(zoek in k["titel"].lower() for k in await self._page.evaluate(KAARTEN)):
                 break
@@ -559,7 +576,7 @@ class Bezoek:
             try:
                 if not self._page.url.endswith("/calendar"):
                     await self._naar_kalender()
-                else:  # een open filtervenster eerst kwijt
+                else:  # begin met een schone pagina, ook na een fout
                     await self._page.reload(wait_until="domcontentloaded")
                     await self._page.wait_for_function(f"() => ({LABELS})().Selectie", timeout=20000)
                 if await self._page.evaluate(LABELS) != ONGEFILTERD:
@@ -583,7 +600,6 @@ class Bezoek:
             gevonden = await self._alle(woord, jaar)
             if raak := kies(gevonden):
                 return raak, lijst, jaar
-            await self._naar_kalender()
         return [], lijst, None
 
     async def wedstrijd(self, naam: str, datum: str) -> dict:
@@ -611,7 +627,7 @@ class Bezoek:
         try:
             vandaag = vandaag_nl().isoformat()
             raak, lijst, jaar = await self._zoek(
-                naam, datum, lambda k: k["datum"] <= vandaag and (k["ingeschreven"] or not meegedaan))
+                naam, datum, lambda k: k["datum"] <= vandaag and not k.get("geannuleerd") and (k["ingeschreven"] or not meegedaan))
             raak.sort(key=lambda k: k["datum"], reverse=True)
             if not raak:
                 return {"gevonden": False, "pas_gespeeld": [k for k in lijst if k["datum"] <= vandaag]}
@@ -634,9 +650,11 @@ class Bezoek:
         """Hoe vaak een wedstrijd in een jaar is gehouden en wanneer dit lid was ingeschreven."""
         await self._parrow()
         try:
-            await self._kalender()
+            await self._schone_kalender()
             try:
                 lijst = await self._alle(zoekwoord(naam), int(jaar))
+                if naam and not past(naam, [k["titel"] for k in lijst]):  # misschien verkeerd verstaan
+                    lijst = await self._alle("", int(jaar))
             except GeenJaar as fout:
                 return {"jaar": int(jaar), "gevonden": False, "beschikbare_jaren": fout.args[0]}
             titels = past(naam, [k["titel"] for k in lijst])
@@ -645,8 +663,11 @@ class Bezoek:
                 if k["titel"] not in titels:
                     continue
                 g = groepen.setdefault(plat(k["titel"]), {
-                    "wedstrijd": k["titel"], "aantal_geweest": 0, "aantal_nog_te_komen": 0,
+                    "wedstrijd": k["titel"], "aantal_geweest": 0, "aantal_geannuleerd": 0, "aantal_nog_te_komen": 0,
                     "ingeschreven_geweest": [], "ingeschreven_komend": []})
+                if k.get("geannuleerd"):
+                    g["aantal_geannuleerd"] += 1
+                    continue
                 komt = k["datum"] > vandaag
                 g["aantal_nog_te_komen" if komt else "aantal_geweest"] += 1
                 if k["ingeschreven"]:

@@ -331,7 +331,7 @@ def maak_server(golf: Golf) -> Server:
             return antwoord(await golf.geef(leden[0], f"wedstrijd|{naam}|{datum}", 1))
         return antwoord("Onbekend gereedschap of onderwerp.", True)
 
-    return Server("Golfdashboard", version="0.6.0", on_list_tools=lijst, on_call_tool=roep)
+    return Server("Golfdashboard", version="0.6.1", on_list_tools=lijst, on_call_tool=roep)
 
 
 class Sleutel:

@@ -1,5 +1,11 @@
 # Wijzigingen
 
+## 0.6.1
+
+- Het filter van de wedstrijdkalender werkt nu ook in het brede venster dat de app gebruikt; geschiedenis mislukte daardoor.
+- Geannuleerde wedstrijden tellen niet mee.
+- Geschiedenis is sneller en herkent ook een verkeerd verstane naam.
+
 ## 0.6.0
 
 - Wedstrijden, details en uitslagen komen uit de wedstrijdkalender in plaats van het korte overzicht, met per
