@@ -247,22 +247,39 @@ def gereedschap(golf: Golf) -> list[Tool]:
             annotations=LEZEN),
         Tool(
             name="golf_wedstrijd_details",
-            description="Details van een clubwedstrijd uit het overzicht (zeven rond vandaag): of inschrijven nog kan, "
+            description="Details van een clubwedstrijd: of inschrijven nog kan, of deze persoon is ingeschreven, "
                         "wie hem organiseert, inschrijfgeld, inschrijfperiode, spelvorm en tees. Duurt tot een minuut. Telefoonnummers en "
                         "persoonlijke mailadressen zijn weggelaten; die staan in Parrow. Dit schrijft niemand in.",
             input_schema={"type": "object", "properties": {
                 "naam": {"type": "string", "description": "Naam van de wedstrijd of een deel ervan"},
-                "datum": {"type": "string", "description": "Datum als JJJJ-MM-DD, als die bekend is"}},
+                "datum": {"type": "string", "description": "Datum als JJJJ-MM-DD, als die bekend is"},
+                "persoon": {"type": "string", "description": f"Naam van een gezinslid ({namen}). Weglaten voor degene "
+                                                             "die praat."}},
                 "required": ["naam"]},
             annotations=LEZEN),
         Tool(
             name="golf_uitslag",
-            description="Uitslag van een pas gespeelde clubwedstrijd: de top 3 en de klassering van gezinsleden die "
-                        "meededen. Zonder naam de laatst gespeelde wedstrijd. Alleen wedstrijden die nog in het "
-                        "overzicht staan. Duurt tot een minuut.",
+            description="Uitslag van een gespeelde clubwedstrijd: de top 3 en de klassering van gezinsleden die meededen. "
+                        "Zonder naam de laatst gespeelde wedstrijd. Zet meegedaan op true voor de laatste waaraan deze "
+                        "persoon zelf meedeed. Zoekt zo nodig ook in dit en vorig jaar. Duurt tot een minuut.",
             input_schema={"type": "object", "properties": {
                 "naam": {"type": "string", "description": "Naam van de wedstrijd of een deel ervan"},
-                "datum": {"type": "string", "description": "Datum als JJJJ-MM-DD, als die bekend is"}}},
+                "datum": {"type": "string", "description": "Datum als JJJJ-MM-DD, als die bekend is"},
+                "meegedaan": {"type": "boolean", "description": "Alleen wedstrijden waarvoor deze persoon was ingeschreven"},
+                "persoon": {"type": "string", "description": f"Naam van een gezinslid ({namen}). Weglaten voor degene "
+                                                             "die praat."}}},
+            annotations=LEZEN),
+        Tool(
+            name="golf_geschiedenis",
+            description="Telt clubwedstrijden in een jaar: hoe vaak een wedstrijd is gehouden en op welke data deze persoon "
+                        "was ingeschreven. Voor vragen als: hoeveel Maandbekers speelde ik in 2025, wanneer voor het laatst. "
+                        "Zonder naam alle wedstrijden van dat jaar waarvoor de persoon was ingeschreven. Geeft geen scores. "
+                        "Duurt tot een minuut.",
+            input_schema={"type": "object", "properties": {
+                "naam": {"type": "string", "description": "Naam van de wedstrijd in enkelvoud, of een deel ervan"},
+                "jaar": {"type": "integer", "description": "Jaartal; zonder jaar het huidige"},
+                "persoon": {"type": "string", "description": f"Naam van een gezinslid ({namen}). Weglaten voor degene "
+                                                             "die praat."}}},
             annotations=LEZEN),
     ]
 
@@ -292,20 +309,29 @@ def maak_server(golf: Golf) -> Server:
             if len(leden) != 1:
                 return antwoord("Vraag dit per persoon op.")
             return antwoord(await golf.geef(leden[0], argumenten["onderwerp"], 1))
-        if params.name in ("golf_wedstrijd_details", "golf_uitslag"):
-            naam = " ".join(str(argumenten.get("naam") or "").replace("|", " ").split())[:80]
+        if params.name in ("golf_wedstrijd_details", "golf_uitslag", "golf_geschiedenis"):
+            if len(leden) != 1:
+                return antwoord("Vraag dit per persoon op.")
+            naam = " ".join(str(argumenten.get("naam") or "").replace("|", " ").split())[:80].lower()
+            if params.name == "golf_geschiedenis":
+                jaar = str(argumenten.get("jaar") or nu().year)
+                if not re.fullmatch(r"20\d\d", jaar):
+                    return antwoord("Geef het jaar als JJJJ.", True)
+                return antwoord(await golf.geef(leden[0], f"geschiedenis|{naam}|{jaar}", 6))
             datum = str(argumenten.get("datum") or "")
             try:
                 datum = dt.date.fromisoformat(datum).isoformat() if datum else ""
             except ValueError:
                 return antwoord("Geef de datum als JJJJ-MM-DD.", True)
-            wat = "uitslag" if params.name == "golf_uitslag" else "wedstrijd"
-            if not naam and wat == "wedstrijd":
+            if params.name == "golf_uitslag":
+                mee = "1" if argumenten.get("meegedaan") is True else ""
+                return antwoord(await golf.geef(leden[0], f"uitslag|{naam}|{datum}|{mee}", 1))
+            if not naam:
                 return antwoord("Geef de naam van de wedstrijd.", True)
-            return antwoord(await golf.geef(vrager, f"{wat}|{naam.lower()}|{datum}", 1))
+            return antwoord(await golf.geef(leden[0], f"wedstrijd|{naam}|{datum}", 1))
         return antwoord("Onbekend gereedschap of onderwerp.", True)
 
-    return Server("Golfdashboard", version="0.5.3", on_list_tools=lijst, on_call_tool=roep)
+    return Server("Golfdashboard", version="0.6.0", on_list_tools=lijst, on_call_tool=roep)
 
 
 class Sleutel:

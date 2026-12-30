@@ -1,5 +1,13 @@
 # Wijzigingen
 
+## 0.6.0
+
+- Wedstrijden, details en uitslagen komen uit de wedstrijdkalender in plaats van het korte overzicht, met per
+  wedstrijd of het lid is ingeschreven.
+- Geschiedenis: hoe vaak een wedstrijd in een jaar is gehouden en wanneer een lid was ingeschreven.
+- Uitslag van de laatste wedstrijd waaraan een lid zelf meedeed.
+- De app bedient daarvoor het filtervenster van de kalender en zet het daarna terug.
+
 ## 0.5.3
 
 - Uitslagen met teruggetrokken of gediskwalificeerde spelers worden gelezen.

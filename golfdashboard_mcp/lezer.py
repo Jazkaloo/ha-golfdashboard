@@ -45,8 +45,61 @@ STUKJES = """() => {
 }"""
 
 
+# Kaarten in de wedstrijdkalender. Merkt de titel van elke kaart, zodat die later zonder twijfel is aan te klikken
+KAARTEN = r"""() => {
+  document.querySelectorAll('[data-golf-nr]').forEach(e => e.removeAttribute('data-golf-nr'));
+  const blok = n => { let e = n.parentElement;
+    while (e.parentElement && getComputedStyle(e).display === 'inline') e = e.parentElement; return e; };
+  const st = [];
+  for (const vak of document.querySelectorAll('article')) {
+    if (vak.parentElement.closest('article')) continue;
+    const loop = document.createTreeWalker(vak, NodeFilter.SHOW_TEXT);
+    while (loop.nextNode()) {
+      const n = loop.currentNode;
+      if (n.parentElement.closest('[role=dialog],dialog,.modal,script,style')) continue;
+      const b = blok(n), v = st[st.length - 1];
+      if (v && v.b === b) v.t += n.textContent; else st.push({b, t: n.textContent});
+    }
+  }
+  const s = st.map(x => ({b: x.b, t: x.t.replace(/\s+/g, ' ').trim()})).filter(x => x.t);
+  const start = i => i + 4 < s.length && /^(ma|di|wo|do|vr|za|zo)$/i.test(s[i].t) && /^\d{1,2}$/.test(s[i + 1].t)
+    && /^(jan|feb|mrt|maa|apr|mei|jun|jul|aug|sep|okt|nov|dec)$/i.test(s[i + 2].t) && /^\d{1,2}:\d{2}$/.test(s[i + 3].t);
+  const uit = [];
+  for (let i = 0; i < s.length; i++) {
+    if (!start(i)) continue;
+    let j = i + 4;
+    if (s[j].t === 'Qualifying') j++;
+    if (j >= s.length) break;
+    let k = j + 1; const rest = [];
+    while (k < s.length && !start(k)) rest.push(s[k++].t);
+    s[j].b.setAttribute('data-golf-nr', uit.length);
+    uit.push({weekdag: s[i].t.toLowerCase(), dag: +s[i + 1].t, maand: s[i + 2].t.toLowerCase(), tijd: s[i + 3].t,
+      titel: s[j].t.replace(/^Qualifying\s*/, ''), ingeschreven: /\bIngeschreven\b/.test(rest.slice(0, 4).join(' ')),
+      bezetting: (rest.slice(0, 6).find(r => /^\d+\/\d+$/.test(r)) || '')});
+    i = k - 1;
+  }
+  return uit;
+}"""
+# De labels boven de kalender, zoals Selectie: Actueel
+LABELS = """() => Object.fromEntries([...document.querySelectorAll('article strong')].map(e =>
+  [e.parentElement.textContent.replace(e.textContent, '').replace(/\\s+/g, ' ').trim(), e.textContent.trim()]))"""
+ONGEFILTERD = {"Selectie": "Actueel"}
+# De kalender toont steeds een deel van de lijst; geeft de som van de scrollstanden terug
+SCHUIF = """(naar) => {
+  const alle = [document.scrollingElement, ...document.querySelectorAll('*')];
+  let som = 0;
+  for (const e of new Set(alle)) {
+    if (!e || e.scrollHeight <= e.clientHeight + 20) continue;
+    if (e !== document.scrollingElement && !/auto|scroll/.test(getComputedStyle(e).overflowY)) continue;
+    if (naar !== 'meet') e.scrollTop = naar === 'begin' ? 0 : e.scrollTop + Math.max(100, e.clientHeight * (naar === 'terug' ? -0.3 : 0.5));
+    som += e.scrollTop;
+  }
+  return Math.round(som);
+}"""
+
+
 MAANDEN = ("jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec")
-KAART = re.compile(r"\b(?:ma|di|wo|do|vr|za|zo)\s+(\d{1,2})\s+(" + "|".join(MAANDEN) + r"|maa)\s+(\d{1,2}:\d{2})\s+([^\n]+)", re.I)
+WEEKDAGEN = ("ma", "di", "wo", "do", "vr", "za", "zo")
 MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 TELEFOON = re.compile(r"\+?\(?\d(?:[ ()-]*\d){8,}")
 PRIVEMAIL = re.compile(r"@(?:gmail|googlemail|outlook|hotmail|live|msn|icloud|me|mac|yahoo|ziggo|kpnmail|planet|home|"
@@ -68,38 +121,60 @@ def plat(tekst: str) -> str:
     return re.sub(r"[^a-z0-9]", "", tekst.lower())
 
 
-def kaarten(kalender: str) -> list[dict]:
-    """De wedstrijden uit het overzicht, met een volledige datum."""
-    vandaag, uit = vandaag_nl(), []
-    for dag, maand, tijd, titel in KAART.findall(kalender):
-        nr = 3 if maand.lower() == "maa" else MAANDEN.index(maand.lower()) + 1
-        opties = []
-        for jaar in (vandaag.year - 1, vandaag.year, vandaag.year + 1):
-            try:
-                opties.append(dt.date(jaar, nr, int(dag)))
-            except ValueError:
-                pass
-        if opties:
-            datum = min(opties, key=lambda d: abs((d - vandaag).days))
-            uit.append({"titel": titel.strip(), "datum": datum.isoformat(), "tijd": tijd})
+def met_datum(kaart: dict, jaar: int | None) -> dict | None:
+    """Zet de datum voluit. De weekdag bepaalt of het jaar klopt; anders None."""
+    nr = 3 if kaart["maand"] == "maa" else MAANDEN.index(kaart["maand"]) + 1
+    vandaag, raak = vandaag_nl(), []
+    for j in [jaar] if jaar else (vandaag.year - 1, vandaag.year, vandaag.year + 1):
+        try:
+            dag = dt.date(j, nr, kaart["dag"])
+        except ValueError:
+            continue
+        if WEEKDAGEN[dag.weekday()] == kaart["weekdag"]:
+            raak.append(dag)
+    if not raak:
+        return None
+    datum = min(raak, key=lambda d: abs((d - vandaag).days))
+    uit = {"titel": kaart["titel"], "datum": datum.isoformat(), "tijd": kaart["tijd"], "ingeschreven": kaart["ingeschreven"]}
+    if kaart["bezetting"]:
+        uit["bezetting"] = kaart["bezetting"]
     return uit
 
 
-def kies(lijst: list[dict], naam: str, datum: str) -> list[int]:
-    """Plaatsen in de lijst die bij de vraag passen; komende wedstrijden eerst."""
+def kern(tekst: str) -> str:
+    """Naam zonder cijfers en 'holes', om schrijfwijzen te vergelijken."""
+    return re.sub(r"\d+|holes", "", plat(tekst))
+
+
+def past(naam: str, titels) -> set[str]:
+    """De titels die bij de gevraagde naam passen, ook als de club de naam wisselend schrijft."""
+    titels = set(titels)
     woorden = [plat(w) for w in naam.split() if plat(w)]
-    raak = [i for i, k in enumerate(lijst)
-            if woorden and (all(w in plat(k["titel"]) for w in woorden) or plat(naam) in plat(k["titel"]))]
-    if not raak and woorden:
-        namen = [re.sub(r"\d+|holes", "", plat(k["titel"])) for k in lijst]
-        dicht = difflib.get_close_matches(re.sub(r"\d+|holes", "", plat(naam)), namen, n=5, cutoff=0.6)
-        raak = [i for i, n in enumerate(namen) if n in dicht]
     if not woorden:
-        raak = list(range(len(lijst)))
-    if datum:
-        raak = [i for i in raak if lijst[i]["datum"] == datum]
-    vandaag = vandaag_nl().isoformat()
-    return sorted(raak, key=lambda i: (lijst[i]["datum"] < vandaag, lijst[i]["datum"], lijst[i]["tijd"]))
+        return titels
+
+    def staat_in(woord: str, titel: str) -> bool:
+        return woord in titel or (len(woord) > 4 and woord.endswith("s") and woord[:-1] in titel)
+
+    raak = {t for t in titels if all(staat_in(w, plat(t)) for w in woorden) or plat(naam) in plat(t)}
+    kernen = {t: kern(t) for t in titels}
+    for grens in (0.85,) if raak else (0.85, 0.6):
+        dicht = difflib.get_close_matches(kern(naam), set(kernen.values()), n=8, cutoff=grens) if kern(naam) else []
+        # Andere cijfers in de naam (9 of 18 holes) zijn een andere wedstrijd
+        getallen = set(re.findall(r"\d+", naam))
+        raak |= {t for t in titels if kernen[t] in dicht and getallen <= set(re.findall(r"\d+", t))}
+        if raak:
+            break
+    return raak
+
+
+def zoekwoord(naam: str) -> str:
+    """Kort begin van het langste woord: vindt ook andere schrijfwijzen; daarna wordt zelf vergeleken."""
+    woorden = [w for w in naam.lower().split() if w not in ("holes", "hole", "wedstrijd") and not re.search(r"\d", w)]
+    if not woorden:
+        return ""
+    begin = re.split(r"[^a-z\u00e0-\u00ff]", max(woorden, key=len))[0]
+    return begin[:4] if len(begin) > 3 else begin[:2]
 
 
 def voornaam_eerst(naam: str) -> str:
@@ -147,6 +222,10 @@ def lees_uitslag(stukjes: list[str]) -> dict:
 
 class LoginGeweigerd(Exception):
     """De website accepteert deze inloggegevens niet."""
+
+
+class GeenJaar(Exception):
+    """Dit jaar staat niet in de wedstrijdkalender."""
 
 
 class LeesFout(Exception):
@@ -200,7 +279,7 @@ class Bezoek:
         host = urlparse(verzoek.url).hostname or ""
         # Parrow (Blazor) toont zijn pagina's pas na dit openingsverzoek. Daarna loopt alles over een
         # websocket die hier niet te filteren is; daarom klikt de app op Parrow alleen op de titel van
-        # een wedstrijd, nooit op een knop, en typt hij niets.
+        # een wedstrijd en in het filtervenster van de kalender, nooit op een knop bij een wedstrijd.
         opening = (verzoek.method == "POST" and host.endswith(".parrow-golf.com")
                    and urlparse(verzoek.url).path == "/_blazor/negotiate")
         if verzoek.method not in ("GET", "HEAD", "OPTIONS") and not opening:
@@ -322,80 +401,297 @@ class Bezoek:
                 return tekst
         raise LeesFout("wedstrijdpagina bleef veranderen")
 
-    async def _parrow(self, vlot: bool = False) -> str:
-        """Opent het wedstrijddashboard en geeft de tekst."""
+    async def _parrow(self) -> None:
+        """Gaat via het golfdashboard naar het wedstrijddashboard."""
         await self._open("/dashboard")
         await self._page.goto(self.website + "/redirect?to=tournament", wait_until="domcontentloaded")
         await self._page.wait_for_url(
             lambda u: (urlparse(u).hostname or "").endswith("parrow-golf.com"), timeout=40000)
         await self._page.wait_for_selector("text=Mijn inschrijvingen", state="attached")
-        if vlot:  # alleen de kalender is nodig
-            return await self._stabiele_tekst(400, r"(?s)Wedstrijdkalender.*\d{1,2}:\d{2}")
-        return await self._stabiele_tekst()
+
+    async def _naar_kalender(self) -> None:
+        await self._page.set_viewport_size({"width": 1200, "height": 6000})
+        deel = urlparse(self._page.url)
+        await self._page.goto(f"{deel.scheme}://{deel.netloc}/calendar", wait_until="domcontentloaded")
+        await self._page.wait_for_function(f"() => ({LABELS})().Selectie", timeout=20000)
+
+    async def _kalender(self) -> list[dict]:
+        """De actuele wedstrijden uit de wedstrijdkalender."""
+        await self._naar_kalender()
+        if await self._page.evaluate(LABELS) != ONGEFILTERD:
+            await self._filter_terug()
+        return await self._lees_kaarten(None)
+
+    async def _knop(self, naam: str, rol: str = "link") -> None:
+        """Bedient alleen het filtervenster van de kalender; andere knoppen gebruikt de app niet."""
+        if (naam, rol) not in (("Filters", "link"), ("Alle", "link"), ("Jaar", "button"),
+                               ("Selecteer filter", "link"), ("Reset filters", "link")):
+            raise LeesFout("knop niet toegestaan")
+        knop = self._page.locator("article").get_by_role(rol, name=naam, exact=True)
+        await knop.first.wait_for(state="attached", timeout=10000)
+        if await knop.count() != 1:
+            raise LeesFout(f"filterknop {naam} niet eenduidig")
+        await knop.dispatch_event("click")
+
+    async def _filter_open(self) -> None:
+        await self._knop("Filters")
+        await self._page.get_by_placeholder("Zoeken ...").wait_for(state="visible", timeout=10000)
+
+    async def _filter_terug(self) -> None:
+        await self._filter_open()
+        await self._knop("Reset filters")
+        await self._page.wait_for_timeout(500)
+        await self._knop("Selecteer filter")
+        for _ in range(40):
+            if await self._page.evaluate(LABELS) == ONGEFILTERD:
+                return
+            await self._page.wait_for_timeout(250)
+        raise LeesFout("filter niet teruggezet")
+
+    async def _alle(self, zoek: str, jaar: int) -> list[dict]:
+        """Alle wedstrijden van een jaar waarvan de naam het zoekwoord bevat."""
+        await self._filter_open()
+        self._gefilterd = True
+        vak = self._page.get_by_placeholder("Zoeken ...")
+        await vak.fill("")
+        if zoek:
+            await vak.press_sequentially(zoek, delay=40)
+            await self._page.wait_for_function(
+                f"(z) => (({LABELS})().Zoeken || '').toLowerCase() === z", arg=zoek, timeout=10000)
+        await self._knop("Alle")
+        knop = self._page.locator("article").get_by_role("button", name="Jaar", exact=True)
+        await knop.wait_for(state="visible", timeout=10000)
+        if (await knop.inner_text()).strip() != str(jaar):
+            await self._knop("Jaar", "button")
+            jaren = self._page.locator("article").get_by_role("list", name="Jaar", exact=True).get_by_role("listitem")
+            await jaren.first.wait_for(state="visible", timeout=10000)
+            namen = [(await jaren.nth(i).inner_text()).strip() for i in range(await jaren.count())]
+            if str(jaar) not in namen:
+                raise GeenJaar(namen)
+            keuze = jaren.nth(namen.index(str(jaar))).get_by_text(str(jaar), exact=True).last
+            await keuze.dispatch_event("click")
+            for _ in range(40):
+                await self._page.wait_for_timeout(250)
+                if await knop.count() == 1 and (await knop.inner_text()).strip() == str(jaar):
+                    break
+            else:
+                raise LeesFout("jaar niet overgenomen in het filter")
+        await self._knop("Selecteer filter")
+        await self._page.wait_for_function(f"() => ({LABELS})().Selectie === 'Alle'", timeout=10000)
+        await self._page.wait_for_timeout(700)
+        for _ in range(12):  # staan er nog kaarten zonder het zoekwoord, dan is dat de oude lijst
+            if all(zoek in k["titel"].lower() for k in await self._page.evaluate(KAARTEN)):
+                break
+            await self._page.wait_for_timeout(300)
+        return await self._lees_kaarten(jaar)
+
+    async def _kaarten_nu(self, jaar: int | None) -> list[dict]:
+        """De zichtbare kaarten; wacht tot de lijst rustig is en bij het jaar past."""
+        vorige = None
+        for _ in range(30):
+            ruw = await self._page.evaluate(KAARTEN)
+            leeg = not ruw and await self._page.get_by_text("Geen wedstrijden gevonden").count()
+            goed = [met_datum(k, jaar) for k in ruw]
+            if ruw == vorige and (leeg or (ruw and all(goed))):
+                return goed
+            vorige = ruw
+            await self._page.wait_for_timeout(250)
+        raise LeesFout("wedstrijdkalender niet leesbaar")
+
+    async def _ververst(self, oud: list[dict]) -> None:
+        """Wacht na het schuiven kort tot het volgende deel geladen is."""
+        for _ in range(15):
+            if await self._page.evaluate(KAARTEN) != oud:
+                return
+            await self._page.wait_for_timeout(100)
+
+    async def _loop(self, jaar: int | None):
+        """Loopt de lijst door en geeft steeds de kaarten die er staan; de site laadt alleen het deel dat in beeld is.
+
+        Opeenvolgende delen moeten overlappen. Is dat niet zo, dan is er een stuk gemist en gaat hij een stap terug.
+        """
+        await self._kaarten_nu(jaar)
+        for _ in range(8):  # de site springt soms zelf nog naar vandaag
+            await self._page.evaluate(SCHUIF, "begin")
+            await self._page.wait_for_timeout(400)
+            if await self._page.evaluate(SCHUIF, "meet") == 0:
+                break
+        else:
+            raise LeesFout("wedstrijdkalender blijft verspringen")
+        vorige, stand, gaten, einde = None, -1, 0, False
+        for _ in range(200):
+            nu = await self._kaarten_nu(jaar)
+            sleutels = {(k["datum"], k["tijd"], k["titel"]) for k in nu}
+            if vorige and sleutels and not vorige & sleutels:
+                gaten += 1
+                if gaten > 6:
+                    raise LeesFout("wedstrijdkalender met gaten geladen")
+                oud = await self._page.evaluate(KAARTEN)
+                await self._page.evaluate(SCHUIF, "terug")
+                await self._ververst(oud)
+                stand, einde = -1, False
+                continue
+            vorige = sleutels
+            yield nu
+            if einde:
+                return
+            oud = await self._page.evaluate(KAARTEN)
+            nieuw = await self._page.evaluate(SCHUIF, "verder")
+            einde, stand = nieuw == stand, nieuw
+            # Onderaan nog een keer rustig kijken, want het laatste deel kan later komen
+            await self._page.wait_for_timeout(700 if einde else 100)
+            if not einde:
+                await self._ververst(oud)
+        raise LeesFout("wedstrijdkalender te lang")
+
+    async def _lees_kaarten(self, jaar: int | None) -> list[dict]:
+        """Alle kaarten van de lijst, op datum."""
+        gezien = {}
+        async for nu in self._loop(jaar):
+            for k in nu:
+                gezien[(k["datum"], k["tijd"], k["titel"])] = k
+        _LOG.info("Wedstrijdkalender%s: %d wedstrijden", f" {jaar}" if jaar else "", len(gezien))
+        return [gezien[s] for s in sorted(gezien)]
+
+    async def _terug(self) -> None:
+        """Zet het filter terug, want de site onthoudt de keuze."""
+        if getattr(self, "_gefilterd", False):
+            try:
+                if not self._page.url.endswith("/calendar"):
+                    await self._naar_kalender()
+                else:  # een open filtervenster eerst kwijt
+                    await self._page.reload(wait_until="domcontentloaded")
+                    await self._page.wait_for_function(f"() => ({LABELS})().Selectie", timeout=20000)
+                if await self._page.evaluate(LABELS) != ONGEFILTERD:
+                    await self._filter_terug()
+            except Exception as fout:  # het antwoord zelf is al binnen
+                _LOG.warning("Filter niet teruggezet: %s", type(fout).__name__)
+
+    async def _zoek(self, naam: str, datum: str, houd) -> tuple[list[dict], list[dict], int | None]:
+        """Passende wedstrijden: eerst in Actueel, dan in het jaar van de datum of het laatste en vorige jaar."""
+        lijst = await self._kalender()
+        vandaag = vandaag_nl()
+
+        def kies(lijst: list[dict]) -> list[dict]:
+            titels = past(naam, [k["titel"] for k in lijst])
+            return [k for k in lijst if k["titel"] in titels and datum in ("", k["datum"]) and houd(k)]
+
+        if raak := kies(lijst):
+            return raak, lijst, None
+        for jaar in [int(datum[:4])] if datum else [vandaag.year, vandaag.year - 1]:
+            woord = zoekwoord(naam)
+            gevonden = await self._alle(woord, jaar)
+            if raak := kies(gevonden):
+                return raak, lijst, jaar
+            await self._naar_kalender()
+        return [], lijst, None
 
     async def wedstrijd(self, naam: str, datum: str) -> dict:
-        """Details van een wedstrijd uit het overzicht."""
-        lijst = kaarten((await self._parrow()).rpartition("Wedstrijdkalender")[2])
-        raak = kies(lijst, naam, datum)
-        if not raak:
-            return {"gevonden": False, "wedstrijden_in_overzicht": lijst}
-        tekst = await self._open_wedstrijd(lijst, raak[0])
-        return {"gevonden": True, "wedstrijd": lijst[raak[0]],
-                "inschrijven_kan_nog": bool(re.search(r"(?m)^\W*Inschrijven\W*$", tekst)),
-                "uitslag_bekend": "Uitslag bekend" in tekst,
-                "details": zonder_contact(tekst), "ook_mogelijk": [lijst[i] for i in raak[1:]]}
+        """Details van een wedstrijd; komende wedstrijden eerst."""
+        await self._parrow()
+        try:
+            vandaag = vandaag_nl().isoformat()
+            raak, lijst, jaar = await self._zoek(naam, datum, lambda k: True)
+            if not raak:
+                return {"gevonden": False, "actuele_wedstrijden": sorted({k["titel"] for k in lijst})}
+            raak.sort(key=lambda k: (k["datum"] < vandaag, k["datum"] if k["datum"] >= vandaag else "", k["tijd"]))
+            if raak[0]["datum"] < vandaag:
+                raak.sort(key=lambda k: k["datum"], reverse=True)
+            tekst = await self._open_wedstrijd(raak[0], jaar)
+            return {"gevonden": True, "wedstrijd": raak[0],
+                    "inschrijven_kan_nog": bool(re.search(r"(?m)^\W*Inschrijven\W*$", tekst)),
+                    "uitslag_bekend": "Uitslag bekend" in tekst,
+                    "details": zonder_contact(tekst), "ook_mogelijk": raak[1:8]}
+        finally:
+            await self._terug()
 
-    async def uitslag(self, naam: str, datum: str) -> dict:
-        """Uitslag van een gespeelde wedstrijd uit het overzicht; zonder naam de laatst gespeelde."""
-        lijst = kaarten((await self._parrow(vlot=True)).rpartition("Wedstrijdkalender")[2])
-        vandaag = vandaag_nl().isoformat()
-        raak = [i for i in kies(lijst, naam, datum) if lijst[i]["datum"] <= vandaag]
-        raak.sort(key=lambda i: lijst[i]["datum"], reverse=True)
-        if not raak:
-            return {"gevonden": False, "gespeeld_in_overzicht": [k for k in lijst if k["datum"] <= vandaag]}
-        uit = {"gevonden": True, "wedstrijd": lijst[raak[0]], "ook_mogelijk": [lijst[i] for i in raak[1:]]}
-        tekst = await self._open_wedstrijd(lijst, raak[0], vlot=True)
-        if "Uitslag bekend" not in tekst:
-            return uit | {"uitslag_bekend": False}
-        # De uitslag heeft een eigen adres naast dat van de details; er wordt niets aangeklikt
-        await self._page.set_viewport_size({"width": 1200, "height": 6000})
-        await self._page.goto(self._page.url.removesuffix("/information") + "/results", wait_until="domcontentloaded")
-        await self._page.wait_for_selector("article >> text=Spelers", state="attached")
-        tekst = await self._stabiele_tekst(500)
-        if plat(lijst[raak[0]]["titel"]) not in plat(tekst):
-            raise LeesFout("andere uitslag geopend dan gevraagd")
-        return uit | {"uitslag_bekend": True} | lees_uitslag(await self._page.evaluate(STUKJES))
+    async def uitslag(self, naam: str, datum: str, meegedaan: str) -> dict:
+        """Uitslag van een gespeelde wedstrijd; zonder naam de laatst gespeelde."""
+        await self._parrow()
+        try:
+            vandaag = vandaag_nl().isoformat()
+            raak, lijst, jaar = await self._zoek(
+                naam, datum, lambda k: k["datum"] <= vandaag and (k["ingeschreven"] or not meegedaan))
+            raak.sort(key=lambda k: k["datum"], reverse=True)
+            if not raak:
+                return {"gevonden": False, "pas_gespeeld": [k for k in lijst if k["datum"] <= vandaag]}
+            uit = {"gevonden": True, "wedstrijd": raak[0], "ook_mogelijk": raak[1:8]}
+            tekst = await self._open_wedstrijd(raak[0], jaar, vlot=True)
+            if "Uitslag bekend" not in tekst:
+                return uit | {"uitslag_bekend": False}
+            # De uitslag heeft een eigen adres naast dat van de details; er wordt niets aangeklikt
+            await self._page.set_viewport_size({"width": 1200, "height": 6000})
+            await self._page.goto(self._page.url.removesuffix("/information") + "/results", wait_until="domcontentloaded")
+            await self._page.wait_for_selector("article >> text=Spelers", state="attached")
+            tekst = await self._stabiele_tekst(500)
+            if plat(raak[0]["titel"]) not in plat(tekst):
+                raise LeesFout("andere uitslag geopend dan gevraagd")
+            return uit | {"uitslag_bekend": True} | lees_uitslag(await self._page.evaluate(STUKJES))
+        finally:
+            await self._terug()
 
-    async def _open_wedstrijd(self, lijst: list[dict], keuze: int, vlot: bool = False) -> str:
+    async def geschiedenis(self, naam: str, jaar: str) -> dict:
+        """Hoe vaak een wedstrijd in een jaar is gehouden en wanneer dit lid was ingeschreven."""
+        await self._parrow()
+        try:
+            await self._kalender()
+            try:
+                lijst = await self._alle(zoekwoord(naam), int(jaar))
+            except GeenJaar as fout:
+                return {"jaar": int(jaar), "gevonden": False, "beschikbare_jaren": fout.args[0]}
+            titels = past(naam, [k["titel"] for k in lijst])
+            vandaag, groepen = vandaag_nl().isoformat(), {}
+            for k in lijst:
+                if k["titel"] not in titels:
+                    continue
+                g = groepen.setdefault(plat(k["titel"]), {
+                    "wedstrijd": k["titel"], "aantal_geweest": 0, "aantal_nog_te_komen": 0,
+                    "ingeschreven_geweest": [], "ingeschreven_komend": []})
+                komt = k["datum"] > vandaag
+                g["aantal_nog_te_komen" if komt else "aantal_geweest"] += 1
+                if k["ingeschreven"]:
+                    g["ingeschreven_komend" if komt else "ingeschreven_geweest"].append(k["datum"])
+            lijst = sorted(groepen.values(), key=lambda g: (-len(g["ingeschreven_geweest"]), g["wedstrijd"]))
+            uit = {"jaar": int(jaar), "gevonden": bool(lijst),
+                   "totaal_ingeschreven_geweest": sum(len(g["ingeschreven_geweest"]) for g in lijst)}
+            if not naam:  # hele jaar: alleen wedstrijden waarvoor is ingeschreven
+                lijst = [g for g in lijst if g["ingeschreven_geweest"] or g["ingeschreven_komend"]]
+            return uit | {"wedstrijden": lijst, "toelichting": (
+                "Dit zijn inschrijvingen; ingeschreven is niet altijd ook gespeeld. Zeg dat erbij.")}
+        finally:
+            await self._terug()
+
+    async def _open_wedstrijd(self, gekozen: dict, jaar: int | None, vlot: bool = False) -> str:
         """Opent de details en geeft de tekst. Klikt alleen op de titel, nooit op een knop."""
-        gekozen = lijst[keuze]
-        # Dezelfde titel kan ook hoger op de pagina staan (eigen inschrijving); de kalender staat onderaan
-        titels = self._page.locator("article").get_by_text(gekozen["titel"], exact=True)
-        zelfde = [i for i, k in enumerate(lijst) if k["titel"] == gekozen["titel"]]
-        plaats = await titels.count() - len(zelfde) + zelfde.index(keuze)
-        if plaats < 0:
+        async for nu in self._loop(jaar):
+            if gekozen in nu:
+                break
+        else:
             raise LeesFout("wedstrijd niet terug te vinden op de pagina")
-        titel = titels.nth(plaats)
-        if await titel.evaluate("e => !!e.closest('a,button,input,[role=button]')"):
+        titel = self._page.locator(f'[data-golf-nr="{nu.index(gekozen)}"]')
+        if await titel.count() != 1 or plat(gekozen["titel"]) not in plat(await titel.inner_text()):
+            raise LeesFout("titel van de wedstrijd niet eenduidig")
+        if await titel.evaluate("e => !!e.closest('a,button,input,[role=button],[role=link]')"):
             raise LeesFout("titel zit in een knop; niet aangeklikt")
-        # Het welkomstvenster blijft staan: het klikje gaat rechtstreeks naar de titel
         await titel.dispatch_event("click")
         await self._page.wait_for_url(re.compile(r"/calendar/match/[0-9a-f-]{36}/information$"), timeout=15000)
         await self._page.wait_for_selector("text=Wedstrijdinformatie", state="attached", timeout=15000)
-        tekst = await (self._stabiele_tekst(300, "Uitslag bekend") if vlot else self._stabiele_tekst())
+        tekst = await (self._stabiele_tekst(300, "Uitslag bekend") if vlot else self._stabiele_tekst(500))
         if plat(gekozen["titel"]) not in plat(tekst):
             raise LeesFout("andere wedstrijd geopend dan gevraagd")
         return tekst
 
     async def wedstrijden(self) -> dict:
-        tekst = await self._parrow()
+        await self._parrow()
+        tekst = await self._stabiele_tekst(500)
         delen = re.split(r"(?m)^(Mijn wedstrijden|Mijn inschrijvingen|Wedstrijdkalender)$", tekst)
-        uit: dict[str, str] = {}
+        uit: dict = {}
         for naam, inhoud in zip(delen[1::2], delen[2::2]):
             uit[naam] = (uit.get(naam, "") + "\n" + inhoud).strip()
         if len(uit) < 3:  # indeling anders dan verwacht: geef de hele pagina
             uit = {"pagina": tekst}
+        uit["Wedstrijdkalender"] = await self._kalender()
         uit["toelichting"] = ("Mijn wedstrijden bevat de eigen starttijden (laatste 2), Mijn inschrijvingen de eigen "
-                              "inschrijvingen (laatste 3), Wedstrijdkalender de eerstvolgende wedstrijden van de club "
-                              "met de begintijd van de wedstrijd en de bezetting.")
+                              "inschrijvingen (laatste 3), Wedstrijdkalender de wedstrijden van de club van ongeveer tien "
+                              "dagen terug tot drie weken vooruit, met de begintijd van de wedstrijd, de bezetting en of dit lid is ingeschreven.")
         return uit

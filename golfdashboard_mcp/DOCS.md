@@ -8,7 +8,8 @@
 4. Voor klasseringen in uitslagen: vul per lid de naam in zoals die in de uitslag staat.
 
 De app blokkeert schrijfverzoeken en klikt alleen nieuwsberichten en de titel
-van een gevraagde wedstrijd open, nooit een knop. Uitzondering is het openingsverzoek van
+van een gevraagde wedstrijd open, en bedient het filtervenster van de wedstrijdkalender. Knoppen
+bij een wedstrijd, zoals inschrijven, gebruikt hij nooit. Uitzondering is het openingsverzoek van
 Parrow, zonder welk die site niets toont.
 
 De app draait een browser alleen tijdens het ophalen. Iedereen krijgt de
