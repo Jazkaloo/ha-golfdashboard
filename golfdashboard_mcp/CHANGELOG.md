@@ -1,5 +1,11 @@
 # Wijzigingen
 
+## 0.5.0
+
+- Uitslag van een gespeelde wedstrijd op aanvraag: de top 3 en de klassering van de eigen leden.
+  Vul daarvoor per lid "Naam in uitslagen" in. Andere deelnemers worden niet bewaard of doorgegeven.
+- Details van een wedstrijd vermelden of inschrijven nog kan.
+
 ## 0.4.0
 
 - Details van een clubwedstrijd op aanvraag, zonder telefoonnummers en persoonlijke mailadressen.

@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import secrets
 import urllib.request
 from zoneinfo import ZoneInfo
@@ -15,7 +16,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool, ToolAnnotations
 from starlette.responses import JSONResponse
 
-from lezer import Bezoek, LoginGeweigerd
+from lezer import Bezoek, LoginGeweigerd, plat, voornaam_eerst
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 for stil in ("uvicorn.access", "mcp", "httpx"):
@@ -73,6 +74,8 @@ class Golf:
         if len(set(namen)) < len(namen) or IEDEREEN in namen:
             raise SystemExit("Elk lid moet een eigen naam hebben, anders dan 'gezin'")
         self.delers = {n for n in self.namen if opties.get(f"{n}_delen") is True}
+        self.uitslagnamen = {n: {w for x in re.split(r"[\s,().]+", opties.get(f"{n}_uitslagnaam") or "") if (w := plat(x))}
+                             for n in self.namen}
         self.cache = lees_json("cache.json", {})
         self.geweigerd: set[str] = set()
         self.slot = asyncio.Lock()
@@ -105,6 +108,8 @@ class Golf:
             except LoginGeweigerd:
                 self.geweigerd.add(lid)
                 raise
+            if onderdeel == "uitslag" and "rijen" in gegevens:
+                gegevens = self.samenvatting(lid, gegevens)
             schrijf(f"sessie_{lid}.account.json", email)
             self.cache.setdefault(lid, {})[wat] = {
                 "account": email, "opgehaald": nu().isoformat(timespec="minutes"), "gegevens": gegevens}
@@ -112,6 +117,29 @@ class Golf:
                 del self.cache[lid][oud]
             schrijf("cache.json", self.cache)
             _LOG.info("%s voor %s opgehaald in %.0f s", wat, self.namen[lid], asyncio.get_running_loop().time() - begin)
+
+    def samenvatting(self, vrager: str, gegevens: dict) -> dict:
+        """Houdt alleen de top 3 en de eigen gezinsleden over; de andere deelnemers worden niet bewaard."""
+        rijen = gegevens.pop("rijen")
+        gegevens["deelnemers"] = len(rijen)
+        gegevens["top_3"] = [r for r in rijen if (m := re.fullmatch(r"T?(\d+)", r["plaats"])) and int(m[1]) <= 3]
+        gezin = {}
+        for lid, woorden in self.uitslagnamen.items():
+            if lid != vrager and lid not in self.delers:
+                continue
+            if not woorden:
+                if lid in self.leden:
+                    gezin[self.namen[lid]] = "onbekend: naam in uitslagen is niet ingevuld bij de app Golfdashboard MCP"
+                continue
+            raak = [r for r in rijen if any(woorden <= {plat(w) for w in re.split(r"[\s,().]+", naam)}
+                                            for naam in r["naam"].split(" / "))]
+            gezin[self.namen[lid]] = (raak[0] if len(raak) == 1 else
+                                      "staat niet in deze uitslag" if not raak else "naam past bij meer deelnemers")
+        gegevens["gezin"] = gezin
+        for r in {id(r): r for r in [*gegevens["top_3"], *gezin.values()] if isinstance(r, dict)}.values():
+            r["naam"] = " / ".join(voornaam_eerst(n) for n in r["naam"].split(" / "))
+        gegevens["toelichting"] = "T voor de plaats betekent gedeeld. STB is stablefordpunten. Holes F is alle holes gespeeld."
+        return gegevens
 
     def start(self, lid: str, wat: str) -> asyncio.Task:
         sleutel = (lid, wat)
@@ -217,13 +245,22 @@ def gereedschap(golf: Golf) -> list[Tool]:
             annotations=LEZEN),
         Tool(
             name="golf_wedstrijd_details",
-            description="Details van een clubwedstrijd uit het overzicht (de eerstvolgende zeven): wie hem organiseert, "
-                        "inschrijfgeld, inschrijfperiode, spelvorm en tees. Duurt tot een minuut. Telefoonnummers en "
+            description="Details van een clubwedstrijd uit het overzicht (zeven rond vandaag): of inschrijven nog kan, "
+                        "wie hem organiseert, inschrijfgeld, inschrijfperiode, spelvorm en tees. Duurt tot een minuut. Telefoonnummers en "
                         "persoonlijke mailadressen zijn weggelaten; die staan in Parrow. Dit schrijft niemand in.",
             input_schema={"type": "object", "properties": {
                 "naam": {"type": "string", "description": "Naam van de wedstrijd of een deel ervan"},
                 "datum": {"type": "string", "description": "Datum als JJJJ-MM-DD, als die bekend is"}},
                 "required": ["naam"]},
+            annotations=LEZEN),
+        Tool(
+            name="golf_uitslag",
+            description="Uitslag van een pas gespeelde clubwedstrijd: de top 3 en de klassering van gezinsleden die "
+                        "meededen. Zonder naam de laatst gespeelde wedstrijd. Alleen wedstrijden die nog in het "
+                        "overzicht staan. Duurt tot een minuut.",
+            input_schema={"type": "object", "properties": {
+                "naam": {"type": "string", "description": "Naam van de wedstrijd of een deel ervan"},
+                "datum": {"type": "string", "description": "Datum als JJJJ-MM-DD, als die bekend is"}}},
             annotations=LEZEN),
     ]
 
@@ -253,19 +290,20 @@ def maak_server(golf: Golf) -> Server:
             if len(leden) != 1:
                 return antwoord("Vraag dit per persoon op.")
             return antwoord(await golf.geef(leden[0], argumenten["onderwerp"], 1))
-        if params.name == "golf_wedstrijd_details":
+        if params.name in ("golf_wedstrijd_details", "golf_uitslag"):
             naam = " ".join(str(argumenten.get("naam") or "").replace("|", " ").split())[:80]
             datum = str(argumenten.get("datum") or "")
             try:
                 datum = dt.date.fromisoformat(datum).isoformat() if datum else ""
             except ValueError:
                 return antwoord("Geef de datum als JJJJ-MM-DD.", True)
-            if not naam:
+            wat = "uitslag" if params.name == "golf_uitslag" else "wedstrijd"
+            if not naam and wat == "wedstrijd":
                 return antwoord("Geef de naam van de wedstrijd.", True)
-            return antwoord(await golf.geef(vrager, f"wedstrijd|{naam.lower()}|{datum}", 1))
+            return antwoord(await golf.geef(vrager, f"{wat}|{naam.lower()}|{datum}", 1))
         return antwoord("Onbekend gereedschap of onderwerp.", True)
 
-    return Server("Golfdashboard", version="0.4.0", on_list_tools=lijst, on_call_tool=roep)
+    return Server("Golfdashboard", version="0.5.0", on_list_tools=lijst, on_call_tool=roep)
 
 
 class Sleutel:

@@ -30,6 +30,21 @@ RESERVERINGEN = """() => [...document.querySelectorAll('main [title]')]
   .map(e => ({datum: e.title, tekst: (e.nextElementSibling || e.parentElement).innerText}))"""
 
 
+# Losse stukjes tekst van de pagina, in volgorde, zonder vensters
+STUKJES = """() => {
+  const uit = [];
+  for (const vak of document.querySelectorAll('article')) {
+    if (vak.parentElement.closest('article')) continue;
+    const loop = document.createTreeWalker(vak, NodeFilter.SHOW_TEXT);
+    while (loop.nextNode()) {
+      const tekst = loop.currentNode.textContent.replace(/\\s+/g, ' ').trim();
+      if (tekst && !loop.currentNode.parentElement.closest('[role=dialog],dialog,.modal,script,style')) uit.push(tekst);
+    }
+  }
+  return uit;
+}"""
+
+
 MAANDEN = ("jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec")
 KAART = re.compile(r"\b(?:ma|di|wo|do|vr|za|zo)\s+(\d{1,2})\s+(" + "|".join(MAANDEN) + r"|maa)\s+(\d{1,2}:\d{2})\s+([^\n]+)", re.I)
 MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -85,6 +100,44 @@ def kies(lijst: list[dict], naam: str, datum: str) -> list[int]:
         raak = [i for i in raak if lijst[i]["datum"] == datum]
     vandaag = vandaag_nl().isoformat()
     return sorted(raak, key=lambda i: (lijst[i]["datum"] < vandaag, lijst[i]["datum"], lijst[i]["tijd"]))
+
+
+def voornaam_eerst(naam: str) -> str:
+    """Maakt van 'Berg, van den P. (Piet)' 'Piet van den Berg'; een onbekende vorm blijft zoals hij is."""
+    m = re.fullmatch(r"([^,]+),\s*(.*?)\s*((?:[^\W\d_]{1,3}\.\s?-?)*)\s*(?:\(([^()]+)\))?", naam.strip())
+    if not m or not (m[4] or m[3]):
+        return naam
+    return " ".join(d for d in ((m[4] or m[3]).strip(), m[2], m[1].strip()) if d)
+
+
+def lees_uitslag(stukjes: list[str]) -> dict:
+    """Maakt van de losse teksten van de uitslagpagina rijen met plaats, naam en scores."""
+    if "Spelers" not in stukjes:
+        raise LeesFout("uitslag niet herkend")
+    begin = stukjes.index("Spelers")
+    rest = stukjes[begin:]
+
+    def is_naam(tekst: str) -> bool:
+        return bool(re.search(r"[^\W\d_]{2}", tekst)) and "," in tekst
+
+    # Een rij is: plaats, initialen, naam (bij teams meer namen), scores
+    starts = [i for i in range(2, len(rest)) if is_naam(rest[i]) and re.fullmatch(r"[^\W\d_]{1,4}", rest[i - 1])
+              and rest[i - 1].isupper()]
+    if not starts:
+        raise LeesFout("geen spelers in de uitslag gevonden")
+    kop = rest[1:starts[0] - 2]
+    rijen = []
+    for nr, i in enumerate(starts):
+        eind = starts[nr + 1] - 2 if nr + 1 < len(starts) else len(rest)
+        stuk = rest[i:eind]
+        namen = [s for s in stuk if is_naam(s)]
+        waarden = [s for s in stuk if not is_naam(s)][:len(kop)]
+        if len(waarden) != len(kop):
+            raise LeesFout("uitslag heeft een andere indeling dan verwacht")
+        rijen.append({"plaats": rest[i - 2], "naam": " / ".join(namen), "score": dict(zip(kop, waarden))})
+    if not re.fullmatch(r"T?1", rijen[0]["plaats"]):
+        raise LeesFout("uitslag begint niet bij de eerste plaats")
+    return {"rijen": rijen}
 
 
 class LoginGeweigerd(Exception):
@@ -271,17 +324,45 @@ class Bezoek:
         return await self._stabiele_tekst()
 
     async def wedstrijd(self, naam: str, datum: str) -> dict:
-        """Details van een wedstrijd uit het overzicht. Klikt alleen op de titel, nooit op een knop."""
-        kalender = (await self._parrow()).rpartition("Wedstrijdkalender")[2]
-        lijst = kaarten(kalender)
+        """Details van een wedstrijd uit het overzicht."""
+        lijst = kaarten((await self._parrow()).rpartition("Wedstrijdkalender")[2])
         raak = kies(lijst, naam, datum)
         if not raak:
             return {"gevonden": False, "wedstrijden_in_overzicht": lijst}
-        gekozen = lijst[raak[0]]
+        tekst = await self._open_wedstrijd(lijst, raak[0])
+        return {"gevonden": True, "wedstrijd": lijst[raak[0]],
+                "inschrijven_kan_nog": bool(re.search(r"(?m)^\W*Inschrijven\W*$", tekst)),
+                "uitslag_bekend": "Uitslag bekend" in tekst,
+                "details": zonder_contact(tekst), "ook_mogelijk": [lijst[i] for i in raak[1:]]}
+
+    async def uitslag(self, naam: str, datum: str) -> dict:
+        """Uitslag van een gespeelde wedstrijd uit het overzicht; zonder naam de laatst gespeelde."""
+        lijst = kaarten((await self._parrow()).rpartition("Wedstrijdkalender")[2])
+        vandaag = vandaag_nl().isoformat()
+        raak = [i for i in kies(lijst, naam, datum) if lijst[i]["datum"] <= vandaag]
+        raak.sort(key=lambda i: lijst[i]["datum"], reverse=True)
+        if not raak:
+            return {"gevonden": False, "gespeeld_in_overzicht": [k for k in lijst if k["datum"] <= vandaag]}
+        uit = {"gevonden": True, "wedstrijd": lijst[raak[0]], "ook_mogelijk": [lijst[i] for i in raak[1:]]}
+        tekst = await self._open_wedstrijd(lijst, raak[0])
+        if "Uitslag bekend" not in tekst:
+            return uit | {"uitslag_bekend": False}
+        # De uitslag heeft een eigen adres naast dat van de details; er wordt niets aangeklikt
+        await self._page.set_viewport_size({"width": 1200, "height": 6000})
+        await self._page.goto(self._page.url.removesuffix("/information") + "/results", wait_until="domcontentloaded")
+        await self._page.wait_for_selector("article >> text=Spelers", state="attached")
+        tekst = await self._stabiele_tekst()
+        if plat(lijst[raak[0]]["titel"]) not in plat(tekst):
+            raise LeesFout("andere uitslag geopend dan gevraagd")
+        return uit | {"uitslag_bekend": True} | lees_uitslag(await self._page.evaluate(STUKJES))
+
+    async def _open_wedstrijd(self, lijst: list[dict], keuze: int) -> str:
+        """Opent de details en geeft de tekst. Klikt alleen op de titel, nooit op een knop."""
+        gekozen = lijst[keuze]
         # Dezelfde titel kan ook hoger op de pagina staan (eigen inschrijving); de kalender staat onderaan
         titels = self._page.locator("article").get_by_text(gekozen["titel"], exact=True)
         zelfde = [i for i, k in enumerate(lijst) if k["titel"] == gekozen["titel"]]
-        plaats = await titels.count() - len(zelfde) + zelfde.index(raak[0])
+        plaats = await titels.count() - len(zelfde) + zelfde.index(keuze)
         if plaats < 0:
             raise LeesFout("wedstrijd niet terug te vinden op de pagina")
         titel = titels.nth(plaats)
@@ -294,8 +375,7 @@ class Bezoek:
         tekst = await self._stabiele_tekst()
         if plat(gekozen["titel"]) not in plat(tekst):
             raise LeesFout("andere wedstrijd geopend dan gevraagd")
-        return {"gevonden": True, "wedstrijd": gekozen, "details": zonder_contact(tekst),
-                "ook_mogelijk": [lijst[i] for i in raak[1:]]}
+        return tekst
 
     async def wedstrijden(self) -> dict:
         tekst = await self._parrow()

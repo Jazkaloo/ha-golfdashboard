@@ -5,6 +5,7 @@
 2. Start de app. Home Assistant meldt daarna een nieuwe MCP-server; voeg die toe.
    Gebruik de melding en geen handmatig adres: alleen dan weet de app wie iets vraagt.
 3. Koppel de server aan de gewenste gespreksagent.
+4. Voor klasseringen in uitslagen: vul per lid de naam in zoals die in de uitslag staat.
 
 De app blokkeert schrijfverzoeken en klikt alleen nieuwsberichten en de titel
 van een gevraagde wedstrijd open, nooit een knop. Uitzondering is het openingsverzoek van

@@ -16,6 +16,9 @@ configuration:
   lid1_delen:
     name: "Lid 1: delen met het gezin"
     description: De andere leden mogen naar deze golfgegevens vragen
+  lid1_uitslagnaam:
+    name: "Lid 1: naam in uitslagen"
+    description: Zoals in de uitslag van een wedstrijd, bijvoorbeeld Jansen, P. (Piet)
   lid2_naam:
     name: "Lid 2: naam (zelf te kiezen)"
   lid2_gebruiker_id:
@@ -27,6 +30,9 @@ configuration:
   lid2_delen:
     name: "Lid 2: delen met het gezin"
     description: De andere leden mogen naar deze golfgegevens vragen
+  lid2_uitslagnaam:
+    name: "Lid 2: naam in uitslagen"
+    description: Zoals in de uitslag van een wedstrijd, bijvoorbeeld Jansen, P. (Piet)
   lid3_naam:
     name: "Lid 3: naam (zelf te kiezen)"
   lid3_gebruiker_id:
@@ -38,3 +44,6 @@ configuration:
   lid3_delen:
     name: "Lid 3: delen met het gezin"
     description: De andere leden mogen naar deze golfgegevens vragen
+  lid3_uitslagnaam:
+    name: "Lid 3: naam in uitslagen"
+    description: Zoals in de uitslag van een wedstrijd, bijvoorbeeld Jansen, P. (Piet)

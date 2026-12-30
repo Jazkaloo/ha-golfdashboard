@@ -1,5 +1,5 @@
 name: Golfdashboard MCP
-version: "0.4.0"
+version: "0.5.0"
 slug: golfdashboard_mcp
 description: Leest reserveringen, wedstrijden en handicap van de eigen golfaccounts (alleen lezen)
 url: https://github.com/Jazkaloo/ha-golfdashboard
@@ -17,16 +17,19 @@ options:
   lid1_email: ""
   lid1_wachtwoord: ""
   lid1_delen: false
+  lid1_uitslagnaam: ""
   lid2_naam: ""
   lid2_gebruiker_id: ""
   lid2_email: ""
   lid2_wachtwoord: ""
   lid2_delen: false
+  lid2_uitslagnaam: ""
   lid3_naam: ""
   lid3_gebruiker_id: ""
   lid3_email: ""
   lid3_wachtwoord: ""
   lid3_delen: false
+  lid3_uitslagnaam: ""
 schema:
   website: str
   ophaaltijden: str
@@ -35,13 +38,16 @@ schema:
   lid1_email: str?
   lid1_wachtwoord: password?
   lid1_delen: bool
+  lid1_uitslagnaam: str?
   lid2_naam: str?
   lid2_gebruiker_id: str?
   lid2_email: str?
   lid2_wachtwoord: password?
   lid2_delen: bool
+  lid2_uitslagnaam: str?
   lid3_naam: str?
   lid3_gebruiker_id: str?
   lid3_email: str?
   lid3_wachtwoord: password?
   lid3_delen: bool
+  lid3_uitslagnaam: str?
