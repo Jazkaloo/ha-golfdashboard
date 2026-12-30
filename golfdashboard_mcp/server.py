@@ -138,7 +138,8 @@ class Golf:
         gegevens["gezin"] = gezin
         for r in {id(r): r for r in [*gegevens["top_3"], *gezin.values()] if isinstance(r, dict)}.values():
             r["naam"] = " / ".join(voornaam_eerst(n) for n in r["naam"].split(" / "))
-        gegevens["toelichting"] = "T voor de plaats betekent gedeeld. STB is stablefordpunten. Holes F is alle holes gespeeld."
+        gegevens["toelichting"] = "T voor de plaats betekent gedeeld. STB is stablefordpunten. Holes F is alle holes gespeeld. "
+                                   "WD als plaats is teruggetrokken, DQ gediskwalificeerd, NR geen resultaat."
         return gegevens
 
     def start(self, lid: str, wat: str) -> asyncio.Task:
@@ -304,7 +305,7 @@ def maak_server(golf: Golf) -> Server:
             return antwoord(await golf.geef(vrager, f"{wat}|{naam.lower()}|{datum}", 1))
         return antwoord("Onbekend gereedschap of onderwerp.", True)
 
-    return Server("Golfdashboard", version="0.5.1", on_list_tools=lijst, on_call_tool=roep)
+    return Server("Golfdashboard", version="0.5.2", on_list_tools=lijst, on_call_tool=roep)
 
 
 class Sleutel:

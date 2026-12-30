@@ -1,5 +1,9 @@
 # Wijzigingen
 
+## 0.5.2
+
+- Uitslagen met teruggetrokken of gediskwalificeerde spelers worden gelezen.
+
 ## 0.5.1
 
 - Duurt ophalen lang, dan vraagt de gespreksagent het zelf opnieuw op.

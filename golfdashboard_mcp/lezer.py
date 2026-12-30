@@ -132,9 +132,14 @@ def lees_uitslag(stukjes: list[str]) -> dict:
         stuk = rest[i:eind]
         namen = [s for s in stuk if is_naam(s)]
         waarden = [s for s in stuk if not is_naam(s)][:len(kop)]
+        plaats = rest[i - 2]
+        if not re.fullmatch(r"T?\d+", plaats):
+            # Teruggetrokken, gediskwalificeerd en dergelijke: geen klassering en vaak lege kolommen
+            rijen.append({"plaats": plaats, "naam": " / ".join(namen), "score": "geen klassering"})
+            continue
         if len(waarden) != len(kop):
             raise LeesFout("uitslag heeft een andere indeling dan verwacht")
-        rijen.append({"plaats": rest[i - 2], "naam": " / ".join(namen), "score": dict(zip(kop, waarden))})
+        rijen.append({"plaats": plaats, "naam": " / ".join(namen), "score": dict(zip(kop, waarden))})
     if not re.fullmatch(r"T?1", rijen[0]["plaats"]):
         raise LeesFout("uitslag begint niet bij de eerste plaats")
     return {"rijen": rijen}

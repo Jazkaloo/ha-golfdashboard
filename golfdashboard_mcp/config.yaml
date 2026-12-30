@@ -1,5 +1,5 @@
 name: Golfdashboard MCP
-version: "0.5.1"
+version: "0.5.2"
 slug: golfdashboard_mcp
 description: Leest reserveringen, wedstrijden en handicap van de eigen golfaccounts (alleen lezen)
 url: https://github.com/Jazkaloo/ha-golfdashboard
