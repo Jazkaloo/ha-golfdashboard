@@ -470,7 +470,10 @@ class Bezoek:
         """Alle wedstrijden van een jaar waarvan de naam het zoekwoord bevat."""
         await self._vrij()
         self._gefilterd = True
-        vak = self._page.locator("article").get_by_placeholder("Zoeken ...")
+        # De pagina heeft ook verborgen zoekvelden; op rol zoeken geeft alleen het zichtbare veld
+        vak = self._page.locator("article").get_by_role("textbox").and_(self._page.get_by_placeholder("Zoeken ..."))
+        if (aantal := await vak.count()) != 1:
+            raise LeesFout(f"zoekveld: {aantal} gevonden")
         if (await vak.input_value()).lower() != zoek:
             await vak.fill("")
             await vak.press_sequentially(zoek, delay=40)

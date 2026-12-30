@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.6.2
+
+- Zoeken in de kalender: de app kiest het zichtbare zoekveld; een verborgen tweede veld gaf een fout.
+- Fouten staan uitgebreider in het logboek.
+
 ## 0.6.1
 
 - Het filter van de wedstrijdkalender werkt nu ook in het brede venster dat de app gebruikt; geschiedenis mislukte daardoor.

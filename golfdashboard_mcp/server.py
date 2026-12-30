@@ -159,7 +159,7 @@ class Golf:
         elif fout:
             self.mislukt[sleutel] = nu()
             _LOG.error("%s voor %s mislukt: %s: %s", sleutel[1], self.namen[sleutel[0]], type(fout).__name__,
-                       str(fout).splitlines()[0][:200] if str(fout) else "")
+                       " / ".join(str(fout).split("\n")[:4])[:500])
 
     async def geef(self, lid: str, wat: str, max_uren: float) -> str:
         if lid not in self.leden:
@@ -331,7 +331,7 @@ def maak_server(golf: Golf) -> Server:
             return antwoord(await golf.geef(leden[0], f"wedstrijd|{naam}|{datum}", 1))
         return antwoord("Onbekend gereedschap of onderwerp.", True)
 
-    return Server("Golfdashboard", version="0.6.1", on_list_tools=lijst, on_call_tool=roep)
+    return Server("Golfdashboard", version="0.6.2", on_list_tools=lijst, on_call_tool=roep)
 
 
 class Sleutel:
