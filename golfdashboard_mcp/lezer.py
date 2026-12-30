@@ -302,25 +302,30 @@ class Bezoek:
             berichten.append(bericht)
         return {"berichten": berichten}
 
-    async def _stabiele_tekst(self) -> str:
-        """Wacht tot de nageladen lijsten er staan: drie keer achter elkaar dezelfde tekst."""
+    async def _stabiele_tekst(self, tussen: int = 1000, klaar: str = "") -> str:
+        """Wacht tot de nageladen lijsten er staan: vier keer achter elkaar dezelfde tekst.
+
+        Met klaar telt de tekst pas als dit patroon erin staat; zonder dat patroon geldt na 6 seconden de tekst zelf.
+        """
         vorige, gelijk = "", 0
-        for _ in range(25):
-            await self._page.wait_for_timeout(1000)
+        for nr in range(25000 // tussen):
+            await self._page.wait_for_timeout(tussen)
             tekst = netjes(await self._page.evaluate(GEEN_VENSTERS))
             gelijk = gelijk + 1 if tekst == vorige else 0
             vorige = tekst
-            if gelijk >= 3:
+            if gelijk >= 3 and (not klaar or nr * tussen >= 6000 or re.search(klaar, tekst)):
                 return tekst
         raise LeesFout("wedstrijdpagina bleef veranderen")
 
-    async def _parrow(self) -> str:
+    async def _parrow(self, vlot: bool = False) -> str:
         """Opent het wedstrijddashboard en geeft de tekst."""
         await self._open("/dashboard")
         await self._page.goto(self.website + "/redirect?to=tournament", wait_until="domcontentloaded")
         await self._page.wait_for_url(
             lambda u: (urlparse(u).hostname or "").endswith("parrow-golf.com"), timeout=40000)
         await self._page.wait_for_selector("text=Mijn inschrijvingen", state="attached")
+        if vlot:  # alleen de kalender is nodig
+            return await self._stabiele_tekst(400, r"(?s)Wedstrijdkalender.*\d{1,2}:\d{2}")
         return await self._stabiele_tekst()
 
     async def wedstrijd(self, naam: str, datum: str) -> dict:
@@ -337,26 +342,26 @@ class Bezoek:
 
     async def uitslag(self, naam: str, datum: str) -> dict:
         """Uitslag van een gespeelde wedstrijd uit het overzicht; zonder naam de laatst gespeelde."""
-        lijst = kaarten((await self._parrow()).rpartition("Wedstrijdkalender")[2])
+        lijst = kaarten((await self._parrow(vlot=True)).rpartition("Wedstrijdkalender")[2])
         vandaag = vandaag_nl().isoformat()
         raak = [i for i in kies(lijst, naam, datum) if lijst[i]["datum"] <= vandaag]
         raak.sort(key=lambda i: lijst[i]["datum"], reverse=True)
         if not raak:
             return {"gevonden": False, "gespeeld_in_overzicht": [k for k in lijst if k["datum"] <= vandaag]}
         uit = {"gevonden": True, "wedstrijd": lijst[raak[0]], "ook_mogelijk": [lijst[i] for i in raak[1:]]}
-        tekst = await self._open_wedstrijd(lijst, raak[0])
+        tekst = await self._open_wedstrijd(lijst, raak[0], vlot=True)
         if "Uitslag bekend" not in tekst:
             return uit | {"uitslag_bekend": False}
         # De uitslag heeft een eigen adres naast dat van de details; er wordt niets aangeklikt
         await self._page.set_viewport_size({"width": 1200, "height": 6000})
         await self._page.goto(self._page.url.removesuffix("/information") + "/results", wait_until="domcontentloaded")
         await self._page.wait_for_selector("article >> text=Spelers", state="attached")
-        tekst = await self._stabiele_tekst()
+        tekst = await self._stabiele_tekst(500)
         if plat(lijst[raak[0]]["titel"]) not in plat(tekst):
             raise LeesFout("andere uitslag geopend dan gevraagd")
         return uit | {"uitslag_bekend": True} | lees_uitslag(await self._page.evaluate(STUKJES))
 
-    async def _open_wedstrijd(self, lijst: list[dict], keuze: int) -> str:
+    async def _open_wedstrijd(self, lijst: list[dict], keuze: int, vlot: bool = False) -> str:
         """Opent de details en geeft de tekst. Klikt alleen op de titel, nooit op een knop."""
         gekozen = lijst[keuze]
         # Dezelfde titel kan ook hoger op de pagina staan (eigen inschrijving); de kalender staat onderaan
@@ -372,7 +377,7 @@ class Bezoek:
         await titel.dispatch_event("click")
         await self._page.wait_for_url(re.compile(r"/calendar/match/[0-9a-f-]{36}/information$"), timeout=15000)
         await self._page.wait_for_selector("text=Wedstrijdinformatie", state="attached", timeout=15000)
-        tekst = await self._stabiele_tekst()
+        tekst = await (self._stabiele_tekst(300, "Uitslag bekend") if vlot else self._stabiele_tekst())
         if plat(gekozen["titel"]) not in plat(tekst):
             raise LeesFout("andere wedstrijd geopend dan gevraagd")
         return tekst

@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.5.1
+
+- Duurt ophalen lang, dan vraagt de gespreksagent het zelf opnieuw op.
+- Uitslagen worden sneller opgehaald.
+
 ## 0.5.0
 
 - Uitslag van een gespeelde wedstrijd op aanvraag: de top 3 en de klassering van de eigen leden.

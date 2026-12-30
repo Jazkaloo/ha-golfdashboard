@@ -172,7 +172,8 @@ class Golf:
             taak = self.start(lid, wat)
             await asyncio.wait({taak}, timeout=WACHT)
             if not taak.done():
-                return "Het ophalen is gestart en duurt nog even. Vraag het over een halve minuut opnieuw."
+                return ("Het ophalen is nog bezig. Roep dit gereedschap nu meteen opnieuw aan met precies dezelfde gegevens, "
+                        "zonder de gebruiker iets te vragen. Komt deze melding drie keer, vraag dan om het later te proberen.")
             fout = taak.exception()
             self.mislukt.pop((lid, wat), None)  # wordt hieronder al gemeld
             if isinstance(fout, LoginGeweigerd):
@@ -303,7 +304,7 @@ def maak_server(golf: Golf) -> Server:
             return antwoord(await golf.geef(vrager, f"{wat}|{naam.lower()}|{datum}", 1))
         return antwoord("Onbekend gereedschap of onderwerp.", True)
 
-    return Server("Golfdashboard", version="0.5.0", on_list_tools=lijst, on_call_tool=roep)
+    return Server("Golfdashboard", version="0.5.1", on_list_tools=lijst, on_call_tool=roep)
 
 
 class Sleutel:
