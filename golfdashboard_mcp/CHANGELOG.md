@@ -1,6 +1,6 @@
 # Wijzigingen
 
-## 0.5.2
+## 0.5.3
 
 - Uitslagen met teruggetrokken of gediskwalificeerde spelers worden gelezen.
 
